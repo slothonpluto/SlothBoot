@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod disk_image;
 use eframe::egui::{self, Color32, RichText};
 use serde::{Serialize, Deserialize};
 use std::{path::PathBuf, process::Command};
@@ -13,7 +14,7 @@ impl Default for Partition { fn default()->Self { Self{name:"New volume".into(),
 struct Disk { number:u32, friendly_name:String, serial_number:Option<String>, #[serde(rename="UniqueId")] unique_id:Option<String>, size:u64, bus_type:String, is_boot:bool, is_system:bool }
 #[derive(Serialize, Deserialize)]
 struct Profile { partitions:Vec<Partition>, accent:[u8;3] }
-struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize }
+struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>> }
 fn scan()->Result<Vec<Disk>,String>{
  if !cfg!(windows) {return Err("Physical drive discovery requires Windows.".into())}
  let script="$ErrorActionPreference='Stop'; ConvertTo-Json -Compress -InputObject @(Get-Disk | Select-Object Number,FriendlyName,SerialNumber,UniqueId,Size,@{n='BusType';e={$_.BusType.ToString()}},IsBoot,IsSystem)";
@@ -30,7 +31,7 @@ fn allocation(cap:u64, parts:&[Partition])->Result<Vec<u64>,String>{
  for p in parts { let size=if p.remaining {n+=1;free/count+u64::from(n<=free%count)} else {p.gib}; if size==0 || p.name.trim().is_empty(){return Err("Each volume needs a name and positive capacity".into())} result.push(size); }
  if parts.is_empty(){return Err("Add at least one partition".into())} Ok(result)
 }
-impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Planning mode: no physical writes enabled".into(),tab:0} } }
+impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Planning mode: no physical writes enabled".into(),tab:0,boot_selected:0,image_job:None} } }
 fn dot_text(ui: &mut egui::Ui, text: &str, pitch: f32, color: Color32) {
  let (r, _) = ui.allocate_exact_size(egui::vec2(text.chars().count() as f32 * 6.0 * pitch, 8.0*pitch), egui::Sense::hover());
  for (i,c) in text.to_ascii_uppercase().chars().enumerate() {
@@ -49,6 +50,11 @@ fn dot_text(ui: &mut egui::Ui, text: &str, pitch: f32, color: Color32) {
 }
 fn surface() -> egui::Frame { egui::Frame::new().fill(Color32::from_rgb(20,24,21)).corner_radius(14).inner_margin(egui::Margin::same(14)) }
 impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
+ if let Some(job)=&self.image_job { match job.try_recv() {
+ Ok(result)=>{self.status=match result{Ok(())=>"Test image created and verified (not bootable)".into(),Err(e)=>format!("Image build failed: {e}. An incomplete new file may remain.")};self.image_job=None;},
+ Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.status="Image worker stopped unexpectedly".into();self.image_job=None;},
+ Err(std::sync::mpsc::TryRecvError::Empty)=>{ctx.request_repaint_after(std::time::Duration::from_millis(150));}
+ }}
  let accent=Color32::from_rgb(self.profile.accent[0],self.profile.accent[1],self.profile.accent[2]);
  let mut visuals=egui::Visuals::dark();visuals.panel_fill=Color32::from_rgb(9,11,10);visuals.selection.bg_fill=accent.gamma_multiply(0.3);
  visuals.widgets.inactive.bg_fill=Color32::from_rgb(30,37,32);
@@ -60,7 +66,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ctx.set_visuals(visuals);
  let mut style=(*ctx.style()).clone(); style.spacing.item_spacing=egui::vec2(10.0,10.0); style.spacing.button_padding=egui::vec2(12.0,8.0); style.spacing.interact_size.y=32.0; ctx.set_style(style);
  egui::CentralPanel::default().show(ctx,|ui|{
- dot_text(ui,"SLOTHBOOT",6.0,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  0.2").color(accent).monospace());
+ dot_text(ui,"SLOTHBOOT",6.0,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  0.3 ALPHA").color(accent).monospace());
  ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} });
  surface().show(ui,|ui|{
  ui.horizontal(|ui|{if ui.button("Detect drives").clicked(){self.selected=None;match scan(){Ok(d)=>{self.disks=d;self.status="Drive list refreshed".into()},Err(e)=>{self.disks.clear();self.status=e}}} ui.color_edit_button_srgb(&mut self.profile.accent);ui.label("Accent color");});
@@ -77,10 +83,46 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  egui::ScrollArea::vertical().max_height((ui.available_height()-100.0).max(100.0)).show(ui,|ui|{match self.tab {
  0=>{ui.heading("Partition layout"); if ui.add(egui::Button::new(RichText::new("+  ADD VOLUME").color(accent))).clicked(){self.profile.partitions.push(Partition::default());}let mut action=None;let len=self.profile.partitions.len();for (i,p) in self.profile.partitions.iter_mut().enumerate(){ui.push_id(i,|ui|{surface().show(ui,|ui|{ui.horizontal(|ui|{ui.text_edit_singleline(&mut p.name);if ui.add_enabled(i>0,egui::Button::new("↑")).clicked(){action=Some((i,1));}if ui.add_enabled(i+1<len,egui::Button::new("↓")).clicked(){action=Some((i,2));}if ui.button("Remove").clicked(){action=Some((i,0));}});egui::ComboBox::from_id_salt("purpose").selected_text(p.purpose.label()).show_ui(ui,|ui|{for t in Purpose::ALL{ui.selectable_value(&mut p.purpose,t,t.label());}});ui.horizontal(|ui|{ui.checkbox(&mut p.remaining,"Use remaining space");ui.add_enabled(!p.remaining,egui::DragValue::new(&mut p.gib).range(1..=100000).suffix(" GiB"));});if matches!(p.purpose,Purpose::Storage|Purpose::Custom){egui::ComboBox::from_id_salt("fs").selected_text(&p.filesystem).show_ui(ui,|ui|{for f in ["exFAT","NTFS","FAT32","ext4","Unformatted"]{ui.selectable_value(&mut p.filesystem,f.into(),f);}});}else{ui.label("Filesystem: automatic (deployment module required)");}});});}if let Some((i,a))=action{match a{0=>{self.profile.partitions.remove(i);},1=>self.profile.partitions.swap(i,i-1),_=>self.profile.partitions.swap(i,i+1)}}},
  1=>{for (i,p) in self.profile.partitions.iter_mut().enumerate(){if matches!(p.purpose,Purpose::Storage|Purpose::Custom){continue}ui.push_id(i,|ui|{ui.heading(&p.name);if ui.button("Browse local images").clicked(){if let Some(paths)=rfd::FileDialog::new().add_filter("Images",&["iso","img","xz","zip","wim"]).pick_files(){p.images.extend(paths);}}let mut remove=None;for (j,path) in p.images.iter().enumerate(){ui.horizontal(|ui|{ui.label(path.display().to_string());if ui.button("Remove").clicked(){remove=Some(j);}});}if let Some(j)=remove{p.images.remove(j);}});}},
- 2=>{ui.heading(RichText::new("BOOT MENU / PREVIEW").color(accent));for p in &self.profile.partitions{if !matches!(p.purpose,Purpose::Storage|Purpose::Custom){surface().show(ui,|ui|{ui.heading(&p.name);ui.label(p.purpose.label());});}}ui.label("Preview only — bootloader and controller runtime not installed.");},
- _=>{match &sizes{Ok(s)=>{for (p,n) in self.profile.partitions.iter().zip(s){ui.label(format!("{} | {} | {} GiB",p.name,p.purpose.label(),n));}},Err(e)=>{ui.colored_label(Color32::LIGHT_RED,e);}}ui.label("Physical formatting and installation are disabled in this untested build.");ui.add_enabled(false,egui::Button::new("BUILD DRIVE"));}
+ 2=>{
+ ui.heading(RichText::new("BOOT DASHBOARD / DESIGN PREVIEW").color(accent));
+ let entries:Vec<_>=self.profile.partitions.iter().filter(|p|!matches!(p.purpose,Purpose::Storage|Purpose::Custom)).collect();
+ if entries.is_empty(){ui.label("Add an OS or ISO library to preview the menu.");}else{
+ self.boot_selected=self.boot_selected.min(entries.len()-1);
+ if ui.input(|i|i.key_pressed(egui::Key::ArrowDown)){self.boot_selected=(self.boot_selected+1)%entries.len();}
+ if ui.input(|i|i.key_pressed(egui::Key::ArrowUp)){self.boot_selected=(self.boot_selected+entries.len()-1)%entries.len();}
+ ui.columns(2,|cols|{
+ for (i,p) in entries.iter().enumerate(){
+ let selected=i==self.boot_selected;
+ let response=cols[0].add_sized([cols[0].available_width(),56.0],egui::Button::new(RichText::new(format!("{}   {}",if selected{"▶"}else{" "},p.name)).size(19.0).color(if selected{accent}else{Color32::LIGHT_GRAY})).fill(if selected{accent.gamma_multiply(0.20)}else{Color32::from_rgb(20,24,21)}));
+ if response.clicked(){self.boot_selected=i;}
+ }
+ surface().show(&mut cols[1],|ui|{
+ let p=entries[self.boot_selected];ui.heading(RichText::new(&p.name).color(accent));ui.label(p.purpose.label());ui.label(format!("Filesystem: {}",p.filesystem));ui.label(format!("Source images: {}",p.images.len()));ui.label("Preview — boot not installed");
+ for img in &p.images{ui.label(img.file_name().unwrap_or_default().to_string_lossy());}
+ ui.add_enabled(false,egui::Button::new("BOOT"));
+ });
+ });
+ }
+ ui.label("↑ ↓ Navigate   •   Mouse: select   •   Controller support planned");
+ ui.label("No operating system can be launched from this desktop preview.");
+ },
+ _=>{match &sizes{Ok(s)=>{for (p,n) in self.profile.partitions.iter().zip(s){ui.label(format!("{} | {} | {} GiB",p.name,p.purpose.label(),n));}},Err(e)=>{ui.colored_label(Color32::LIGHT_RED,e);}}ui.label("Physical formatting, bootloader and OS installation are disabled.");
+ ui.separator();ui.heading("Create a disposable test disk image");
+ ui.label("Choose Simulated drive, 3–32 GiB. Storage/custom volumes only, FAT32 or Unformatted. The new .img file may occupy its full capacity on your computer. The 2 GiB allowance remains unallocated; no bootloader is installed.");
+ let can_create=self.selected.is_none()&&(3..=32).contains(&self.capacity)&&sizes.is_ok()&&self.image_job.is_none()&&self.profile.partitions.iter().all(|p|matches!(p.purpose,Purpose::Storage|Purpose::Custom)&&matches!(p.filesystem.as_str(),"FAT32"|"Unformatted")&&p.images.is_empty()&&p.name.encode_utf16().count()<=36);
+ if ui.add_enabled(can_create,egui::Button::new("CREATE NEW TEST IMAGE")).clicked(){
+ if let Some(path)=rfd::FileDialog::new().add_filter("Raw disk image",&["img"]).set_file_name("slothboot-test.img").save_file(){
+ if let Ok(s)=&sizes{
+ let volumes=self.profile.partitions.iter().zip(s).map(|(p,n)|disk_image::Volume{name:p.name.clone(),bytes:*n<<30,fat32:p.filesystem=="FAT32"}).collect::<Vec<_>>();
+ let capacity=self.capacity<<30;let (tx,rx)=std::sync::mpsc::channel();self.image_job=Some(rx);self.status="Creating and verifying new image...".into();
+ std::thread::spawn(move||{let _=tx.send(disk_image::create_image(&path,capacity,&volumes).map_err(|e|e.to_string()));});
+ }
+ }
+ }
+ if self.image_job.is_some(){ui.spinner();}
+ ui.add_enabled(false,egui::Button::new("BUILD PHYSICAL DRIVE"));}
  }});
  ui.separator();ui.horizontal(|ui|{if ui.button("Save profile").clicked(){if let Some(p)=rfd::FileDialog::new().set_file_name("slothboot.json").save_file(){self.status=match serde_json::to_vec_pretty(&self.profile).map_err(|e|e.to_string()).and_then(|b|std::fs::write(p,b).map_err(|e|e.to_string())){Ok(())=>"Profile saved".into(),Err(e)=>e};}}if ui.button("Load profile").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Profile",&["json"]).pick_file(){match std::fs::read(p).map_err(|e|e.to_string()).and_then(|b|serde_json::from_slice::<Profile>(&b).map_err(|e|e.to_string())){Ok(p)=>{self.profile=p;self.status="Profile loaded".into()},Err(e)=>self.status=e}}}});ui.label(&self.status);
  }); }}
-fn main()->eframe::Result<()> {eframe::run_native("SlothBoot Studio",eframe::NativeOptions::default(),Box::new(|_|Ok(Box::new(App::default()))))}
+fn main()->eframe::Result<()> {eframe::run_native("SlothBoot Studio",eframe::NativeOptions{viewport:egui::ViewportBuilder::default().with_inner_size([1100.0,820.0]).with_min_inner_size([650.0,520.0]),..Default::default()},Box::new(|_|Ok(Box::new(App::default()))))}
 #[cfg(test)] mod tests {use super::*;#[test]fn rejects_overflow(){let p=Partition{gib:100,..Default::default()};assert!(allocation(32,&[p]).is_err());}#[test]fn splits_remaining(){let p=Partition{remaining:true,..Default::default()};assert_eq!(allocation(101,&[p.clone(),p]).unwrap(),vec![50,49]);}#[test]fn fixed(){assert_eq!(allocation(32,&[Partition::default()]).unwrap(),vec![16]);}}
