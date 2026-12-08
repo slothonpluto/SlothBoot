@@ -1,4 +1,4 @@
-# Storage-only experimental backend. Never clears or removes an existing partition.
+# Experimental storage builder; only explicitly confirmed matching WD test disk may be cleared.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -7,7 +7,9 @@ try {
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run SlothBoot as administrator.' }
     if ([string]::IsNullOrWhiteSpace($plan.UniqueId) -or [string]::IsNullOrWhiteSpace($plan.SerialNumber)) { throw 'Missing stable disk identity.' }
-    if ($plan.Confirmation -cne ("CREATE DISK " + $plan.Number)) { throw 'Confirmation mismatch.' }
+    if ($plan.EraseWd -eq $true) {
+        if ($plan.FriendlyName.Trim() -cne 'WD Game Drive' -or [uint64]$plan.Size -ne 2000365289472 -or $plan.Confirmation -cne ("ERASE WD GAME DRIVE " + $plan.Number)) { throw 'WD erase authorization mismatch.' }
+    } elseif ($plan.Confirmation -cne ("CREATE DISK " + $plan.Number)) { throw 'Confirmation mismatch.' }
     $vols = @($plan.Volumes)
     if ($vols.Count -lt 1 -or $vols.Count -gt 16) { throw 'Choose 1–16 storage partitions.' }
     $total = [uint64]0
@@ -28,9 +30,53 @@ try {
         return $d
     }
     $d = Get-VerifiedTarget
-    if ($null -eq $d.NumberOfPartitions -or $d.NumberOfPartitions -ne 0) { throw 'Existing partitions detected. This version never erases existing partitions.' }
-    if ($d.PartitionStyle -notin @('RAW','GPT')) { throw 'Only RAW or empty GPT disks are supported.' }
     if ($total + 2GB -gt [uint64]$d.Size) { throw 'Insufficient capacity including reserved space.' }
+    if ($null -eq $d.NumberOfPartitions) { throw 'Partition count unavailable.' }
+    if ($plan.EraseWd -eq $true) {
+        if (([string]$d.FriendlyName).Trim() -cne 'WD Game Drive' -or [uint64]$d.Size -ne 2000365289472) { throw 'WD hardware gate failed.' }
+        # Require the app to be run from the Windows system volume for this test.
+        if ([string]::IsNullOrWhiteSpace($env:SLOTHBOOT_APP_PATH) -or [IO.Path]::GetPathRoot($env:SLOTHBOOT_APP_PATH).TrimEnd('\') -ine $env:SystemDrive) { throw 'Run SlothBoot from the Windows system drive, not from USB.' }
+        $pagefiles = @(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop)
+        foreach ($pf in $pagefiles) {
+            $root = [IO.Path]::GetPathRoot([string]$pf.Name)
+            if ($root -notmatch '^[A-Za-z]:\\
+    if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null }
+    $created = @()
+    foreach ($v in $vols) {
+        $d = Get-VerifiedTarget
+        if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization failed.' }
+        # The storage provider may reserve a small MSR partition automatically.
+        $p = New-Partition -InputObject $d -Size ([uint64]$v.Bytes) -Alignment 1MB -AssignDriveLetter -ErrorAction Stop
+        $d = Get-VerifiedTarget
+        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
+        if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
+        $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop
+        $d = Get-VerifiedTarget
+        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
+        $check = Get-Volume -Partition $p -ErrorAction Stop
+        if ($check.FileSystem -ne $v.FileSystem -or $check.FileSystemLabel -ne $v.Label) { throw 'Filesystem readback failed.' }
+        $created += ('{0}: {1} ({2})' -f $check.DriveLetter,$check.FileSystemLabel,$check.FileSystem)
+    }
+    [pscustomobject]@{Message=('Storage volumes created and verified: ' + ($created -join '; ') + '. Not bootable.')} | ConvertTo-Json -Compress
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+) { throw 'Unable to establish pagefile location.' }
+            if ((Get-Partition -DriveLetter $root.Substring(0,1) -ErrorAction Stop).DiskNumber -eq $d.Number) { throw 'Active pagefile disk is protected.' }
+        }
+        if ($d.NumberOfPartitions -gt 0) {
+            $existing = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop)
+            if ($existing.Count -ne $d.NumberOfPartitions -or @($existing | Where-Object { $_.IsBoot -ne $false -or $_.IsSystem -ne $false }).Count -gt 0) { throw 'Existing partition safety check failed.' }
+        }
+        $d = Get-VerifiedTarget
+        if ($d.PartitionStyle -ne 'RAW') {
+            Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop
+            $d = Get-VerifiedTarget
+            if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -ne 0) { throw 'Clear verification failed. Inspect target before retrying.' }
+        }
+    } elseif ($d.NumberOfPartitions -ne 0) { throw 'Existing partitions detected. Enable the separate WD erase test only for the approved disk.' }
+    if ($d.PartitionStyle -notin @('RAW','GPT')) { throw 'Only RAW or empty GPT disks are supported.' }
     if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null }
     $created = @()
     foreach ($v in $vols) {
