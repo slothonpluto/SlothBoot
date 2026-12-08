@@ -6,8 +6,8 @@ use serde::{Serialize,Deserialize};
 pub struct Volume { label:String, file_system:String, bytes:u64, images:Vec<std::path::PathBuf> }
 #[derive(Serialize)]
 #[serde(rename_all="PascalCase")]
-pub struct Plan { number:u32, friendly_name:String, serial_number:String, unique_id:String, size:u64, confirmation:String, erase_wd:bool, volumes:Vec<Volume> }
-pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str,erase_wd:bool)->Result<Plan,String>{
+pub struct Plan { number:u32, friendly_name:String, serial_number:String, unique_id:String, size:u64, confirmation:String, erase_wd:bool, ventoy:bool, volumes:Vec<Volume> }
+pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str,erase_wd:bool,ventoy:bool)->Result<Plan,String>{
  if d.is_boot||d.is_system||!d.bus_type.eq_ignore_ascii_case("USB"){return Err("Only non-system USB disks are supported.".into());}
  let serial=d.serial_number.as_deref().filter(|s|!s.trim().is_empty()).ok_or("Disk has no serial number")?;
  let uid=d.unique_id.as_deref().filter(|s|!s.trim().is_empty()).ok_or("Disk has no unique ID")?;
@@ -15,6 +15,7 @@ pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str,erase
  let expected=if erase_wd{format!("ERASE WD GAME DRIVE {}",d.number)}else{format!("CREATE DISK {}",d.number)};
  if confirmation!=expected{return Err("Enter the exact confirmation text.".into());}
  if parts.is_empty()||parts.len()>16||parts.len()!=sizes.len(){return Err("Choose 1–16 supported volumes.".into());}
+ if ventoy && (!erase_wd || parts.first().map(|p|p.purpose)!=Some(Purpose::IsoLibrary) || parts.iter().filter(|p|p.purpose==Purpose::IsoLibrary).count()!=1 || sizes[0]<4){return Err("Ventoy test needs WD erase mode and exactly one ISO library, first, at least 4 GiB.".into());}
  let mut total=0u64;let mut volumes=Vec::new();
  for (p,n) in parts.iter().zip(sizes){
  let fs=match p.purpose {
@@ -32,7 +33,7 @@ pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str,erase
  volumes.push(Volume{label:p.name.clone(),file_system:fs.into(),bytes,images:p.images.clone()});
  }
  if total.checked_add(2<<30).ok_or("Size overflow")?>d.size{return Err("Insufficient capacity.".into());}
- Ok(Plan{number:d.number,friendly_name:d.friendly_name.clone(),serial_number:serial.into(),unique_id:uid.into(),size:d.size,confirmation:confirmation.into(),erase_wd,volumes})
+ Ok(Plan{number:d.number,friendly_name:d.friendly_name.clone(),serial_number:serial.into(),unique_id:uid.into(),size:d.size,confirmation:confirmation.into(),erase_wd,ventoy,volumes})
 }
 #[derive(Deserialize)]
 struct Response { #[serde(rename="Message")] message:String }
@@ -41,7 +42,7 @@ impl Plan {
  let mut text=format!("Disk {} — {}\nSerial: {}\nCapacity: {} bytes\n\n",self.number,self.friendly_name,self.serial_number,self.size);
  for v in &self.volumes{text.push_str(&format!("{} — {} GiB — {} — {} ISO files\n",v.label,v.bytes>>30,v.file_system,v.images.len()));}
  text.push_str(if self.erase_wd{"\nALL existing partitions and files on this WD drive will be erased."}else{"\nCreate partitions on the empty selected USB disk."});
- text.push_str("\nUnformatted partitions are reserved space only. ISO files are copied as data only. No OS or bootloader is installed. Continue?");
+ text.push_str(if self.ventoy{"\nExperimental Ventoy multiboot installation (official engine downloaded and hash checked). First ISO volume may differ slightly in size. Custom SlothBoot boot dashboard and full OS deployment are not installed. Internet required on this build. Continue?"}else{"\nUnformatted partitions are reserved space only. ISO files are copied as data only. No OS or bootloader is installed. Continue?"});
  text
  }
 }
@@ -60,13 +61,14 @@ pub fn execute(plan:Plan)->Result<String,String>{
 #[cfg(test)] mod tests{
  use super::*;
  fn disk()->Disk{Disk{number:1,friendly_name:"Test USB".into(),serial_number:Some("123".into()),unique_id:Some("abc".into()),size:64<<30,bus_type:"USB".into(),is_boot:false,is_system:false}}
- #[test]fn valid(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1",false).is_ok());}
- #[test]fn protects_system(){let mut d=disk();d.is_boot=true;assert!(make_plan(&d,&[Partition::default()],&[16],"CREATE DISK 1",false).is_err());}
- #[test]fn rejects_wrong_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 0",false).is_err());}
- #[test]fn rejects_bootable_purpose(){let p=Partition{purpose:Purpose::PortablePc,..Default::default()};assert!(make_plan(&disk(),&[p],&[16],"CREATE DISK 1",false).is_err());}
- #[test]fn wd_guard(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;assert!(make_plan(&d,&[Partition::default()],&[16],"ERASE WD GAME DRIVE 1",true).is_ok());d.size-=512;assert!(make_plan(&d,&[Partition::default()],&[16],"ERASE WD GAME DRIVE 1",true).is_err());}
- #[test]fn erase_requires_distinct_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1",true).is_err());}
- #[test]fn wd_prepares_portable_placeholder(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;let p=Partition{purpose:Purpose::PortablePc,..Default::default()};let plan=make_plan(&d,&[p],&[16],"ERASE WD GAME DRIVE 1",true).unwrap();assert_eq!(plan.volumes[0].file_system,"Unformatted");}
- #[test]fn wd_iso_archive(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;let p=Partition{purpose:Purpose::IsoLibrary,images:vec!["C:\\ISO\\mint.iso".into()],..Default::default()};let plan=make_plan(&d,&[p],&[16],"ERASE WD GAME DRIVE 1",true).unwrap();assert_eq!(plan.volumes[0].file_system,"exFAT");assert_eq!(plan.volumes[0].images.len(),1);}
- #[test]fn rejects_overflow(){assert!(make_plan(&disk(),&[Partition::default()],&[64],"CREATE DISK 1",false).is_err());}
+ #[test]fn valid(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1",false,false).is_ok());}
+ #[test]fn protects_system(){let mut d=disk();d.is_boot=true;assert!(make_plan(&d,&[Partition::default()],&[16],"CREATE DISK 1",false,false).is_err());}
+ #[test]fn rejects_wrong_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 0",false,false).is_err());}
+ #[test]fn rejects_bootable_purpose(){let p=Partition{purpose:Purpose::PortablePc,..Default::default()};assert!(make_plan(&disk(),&[p],&[16],"CREATE DISK 1",false,false).is_err());}
+ #[test]fn wd_guard(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;assert!(make_plan(&d,&[Partition::default()],&[16],"ERASE WD GAME DRIVE 1",true,false).is_ok());d.size-=512;assert!(make_plan(&d,&[Partition::default()],&[16],"ERASE WD GAME DRIVE 1",true,false).is_err());}
+ #[test]fn erase_requires_distinct_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1",true,false).is_err());}
+ #[test]fn wd_prepares_portable_placeholder(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;let p=Partition{purpose:Purpose::PortablePc,..Default::default()};let plan=make_plan(&d,&[p],&[16],"ERASE WD GAME DRIVE 1",true,false).unwrap();assert_eq!(plan.volumes[0].file_system,"Unformatted");}
+ #[test]fn wd_iso_archive(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;let p=Partition{purpose:Purpose::IsoLibrary,images:vec!["C:\\ISO\\mint.iso".into()],..Default::default()};let plan=make_plan(&d,&[p],&[16],"ERASE WD GAME DRIVE 1",true,false).unwrap();assert_eq!(plan.volumes[0].file_system,"exFAT");assert_eq!(plan.volumes[0].images.len(),1);}
+ #[test]fn ventoy_requires_first_library(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;let p=Partition{purpose:Purpose::IsoLibrary,..Default::default()};assert!(make_plan(&d,&[p.clone()],&[16],"ERASE WD GAME DRIVE 1",true,true).is_ok());assert!(make_plan(&d,&[Partition::default(),p],&[16,16],"ERASE WD GAME DRIVE 1",true,true).is_err());}
+ #[test]fn rejects_overflow(){assert!(make_plan(&disk(),&[Partition::default()],&[64],"CREATE DISK 1",false,false).is_err());}
 }
