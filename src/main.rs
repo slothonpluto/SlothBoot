@@ -148,7 +148,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  _=>{match &sizes{Ok(s)=>{for (p,n) in self.profile.partitions.iter().zip(s){ui.label(format!("{} | {} | {} GiB",p.name,p.purpose.label(),n));}},Err(e)=>{ui.colored_label(Color32::LIGHT_RED,e);}}ui.label("WD test: storage is formatted; Portable PC is reserved unformatted (no OS or bootloader installed).");
  ui.separator();ui.heading("Create a disposable test disk image");
  ui.label("Choose Simulated drive, 3–32 GiB. Storage/custom volumes only, FAT32 or Unformatted. The new .img file may occupy its full capacity on your computer. The 2 GiB allowance remains unallocated; no bootloader is installed.");
- let can_create=self.selected.is_none()&&(3..=32).contains(&self.capacity)&&sizes.is_ok()&&self.image_job.is_none()&&self.profile.partitions.iter().all(|p|matches!(p.purpose,Purpose::Storage|Purpose::Custom)&&matches!(p.filesystem.as_str(),"FAT32"|"Unformatted")&&p.images.is_empty()&&p.name.encode_utf16().count()<=36);
+ let can_create=self.selected.is_none()&&(3..=32).contains(&self.capacity)&&sizes.is_ok()&&self.image_job.is_none()&&self.storage_job.is_none()&&self.profile.partitions.iter().all(|p|matches!(p.purpose,Purpose::Storage|Purpose::Custom)&&matches!(p.filesystem.as_str(),"FAT32"|"Unformatted")&&p.images.is_empty()&&p.name.encode_utf16().count()<=36);
  if ui.add_enabled(can_create,egui::Button::new("CREATE NEW TEST IMAGE")).clicked(){
  if let Some(path)=rfd::FileDialog::new().add_filter("Raw disk image",&["img"]).set_file_name("slothboot-test.img").save_file(){
  if let Ok(s)=&sizes{
@@ -166,7 +166,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ui.label(format!("Target: Disk {} — {} — {} GiB",d.number,d.friendly_name,d.size>>30));
  let wd=d.friendly_name.trim()=="WD Game Drive"&&d.size==2_000_365_289_472&&d.bus_type.eq_ignore_ascii_case("USB")&&!d.is_boot&&!d.is_system;
  if !wd{self.erase_wd=false;}
- if ui.add_enabled(wd&&self.storage_job.is_none(),egui::Checkbox::new(&mut self.erase_wd,"ERASE AND REBUILD WD GAME DRIVE (test mode)"));
+ ui.add_enabled(wd&&self.storage_job.is_none(),egui::Checkbox::new(&mut self.erase_wd,"ERASE AND REBUILD WD GAME DRIVE (test mode)"));
  let phrase=if self.erase_wd{format!("ERASE WD GAME DRIVE {}",d.number)}else{format!("CREATE DISK {}",d.number)};
  if self.erase_wd{ui.colored_label(Color32::LIGHT_RED,"ALL partitions and files on the selected WD drive will be lost. Disconnect other USB disks. Run SlothBoot from the Windows system drive.");}
  ui.label("Click Build and confirm the displayed drive and layout. No typing required.");
@@ -174,7 +174,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  if let Err(e)=&plan{ui.label(e);}
  if ui.add_enabled(plan.is_ok()&&self.storage_job.is_none()&&self.image_job.is_none()&&self.scan_job.is_none(),egui::Button::new(if self.erase_wd{"ERASE WD AND BUILD STORAGE"}else{"CREATE STORAGE PARTITIONS"})).clicked(){
  if let Ok(plan)=plan{
- let result=rfd::MessageDialog::new().set_title("Confirm SlothBoot drive build").set_level(rfd::MessageLevel::Warning).set_description(plan.summary()).set_buttons(rfd::MessageButtons::YesNo).show();
+ let result=rfd::MessageDialog::new().set_title("Confirm SlothBoot drive build").set_level(rfd::MessageLevel::Warning).set_description(&plan.summary()).set_buttons(rfd::MessageButtons::YesNo).show();
  if result==rfd::MessageDialogResult::Yes{let(tx,rx)=std::sync::mpsc::channel();self.storage_job=Some(rx);self.status="Checking target and creating storage volumes... Do not unplug the disk.".into();std::thread::spawn(move||{let _=tx.send(storage::execute(plan));});}else{self.status="Build cancelled. Nothing written.".into();}
  }
  }
