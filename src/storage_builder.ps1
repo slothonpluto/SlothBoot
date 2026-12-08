@@ -15,7 +15,7 @@ try {
     $total = [uint64]0
     foreach ($v in $vols) {
         if ($v.Label -cnotmatch '^[A-Za-z0-9 _-]{1,11}$' -or [string]::IsNullOrWhiteSpace($v.Label)) { throw 'Use simple labels of at most 11 characters.' }
-        if ($v.FileSystem -cnotin @('NTFS','exFAT','FAT32')) { throw 'Unsupported filesystem.' }
+        if ($v.FileSystem -cnotin @('NTFS','exFAT','FAT32','Unformatted')) { throw 'Unsupported filesystem.' }
         $size = [uint64]$v.Bytes
         if ($size -lt 1GB -or $size % 1MB -ne 0 -or ($v.FileSystem -ceq 'FAT32' -and $size -gt 32GB)) { throw 'Unsupported partition size.' }
         $total += $size
@@ -47,7 +47,7 @@ try {
         }
         $d = Get-VerifiedTarget
         if ($d.PartitionStyle -ne 'RAW') {
-            Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop
+            Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop | Out-Null
             $d = Get-VerifiedTarget
             if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -ne 0) { throw 'Clear verification failed. Inspect target before retrying.' }
         }
@@ -59,10 +59,16 @@ try {
         $d = Get-VerifiedTarget
         if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization failed.' }
         # The storage provider may reserve a small MSR partition automatically.
-        $p = New-Partition -InputObject $d -Size ([uint64]$v.Bytes) -Alignment 1MB -AssignDriveLetter -ErrorAction Stop
+        $argsNew = @{InputObject=$d;Size=([uint64]$v.Bytes);Alignment=1MB;ErrorAction='Stop'}
+        if ($v.FileSystem -cne 'Unformatted') { $argsNew.AssignDriveLetter = $true }
+        $p = New-Partition @argsNew
         $d = Get-VerifiedTarget
         $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
         if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
+        if ($v.FileSystem -ceq 'Unformatted') {
+            $created += ('Partition {0}: {1} (unformatted, no OS installed)' -f $p.PartitionNumber,$v.Label)
+            continue
+        }
         $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop
         $d = Get-VerifiedTarget
         $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
