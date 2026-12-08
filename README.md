@@ -2,6 +2,11 @@
 
 Windows Rust source update. The logo and capacity are drawn as actual 5x7 grids of circles; the UI uses dark rounded surfaces, larger controls, and the existing editable accent color. Profile import/export is supported; compatibility with earlier profiles requires testing.
 
+## Project documentation
+- [Product specification](docs/PRODUCT-SPEC.md)
+- [Development roadmap and resume point](docs/ROADMAP.md)
+- [Windows build status](https://github.com/slothonpluto/SlothBoot/actions)
+
 ## Install and run (end users)
 Download SlothBoot-Setup.exe from a successful GitHub build or release and run the installation wizard. Alternatively, run SlothBoot-Portable.exe directly. Rust, Visual Studio and Inno Setup are build-machine tools only; end users should not need them. Windows MSVC builds are configured for static CRT linkage. Windows 10/11 and compatible graphics drivers are still required. Standalone operation on a clean Windows system has not yet been verified. Packages are unsigned.
 
