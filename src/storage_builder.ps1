@@ -1,0 +1,55 @@
+# Storage-only experimental backend. Never clears or removes an existing partition.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+try {
+    $plan = ConvertFrom-Json -InputObject $env:SLOTHBOOT_STORAGE_PLAN
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run SlothBoot as administrator.' }
+    if ([string]::IsNullOrWhiteSpace($plan.UniqueId) -or [string]::IsNullOrWhiteSpace($plan.SerialNumber)) { throw 'Missing stable disk identity.' }
+    if ($plan.Confirmation -cne ("CREATE DISK " + $plan.Number)) { throw 'Confirmation mismatch.' }
+    $vols = @($plan.Volumes)
+    if ($vols.Count -lt 1 -or $vols.Count -gt 16) { throw 'Choose 1–16 storage partitions.' }
+    $total = [uint64]0
+    foreach ($v in $vols) {
+        if ($v.Label -cnotmatch '^[A-Za-z0-9 _-]{1,11}$' -or [string]::IsNullOrWhiteSpace($v.Label)) { throw 'Use simple labels of at most 11 characters.' }
+        if ($v.FileSystem -cnotin @('NTFS','exFAT','FAT32')) { throw 'Unsupported filesystem.' }
+        $size = [uint64]$v.Bytes
+        if ($size -lt 1GB -or $size % 1MB -ne 0 -or ($v.FileSystem -ceq 'FAT32' -and $size -gt 32GB)) { throw 'Unsupported partition size.' }
+        $total += $size
+    }
+    function Get-VerifiedTarget {
+        $matches = @(Get-Disk -ErrorAction Stop | Where-Object { ([string]$_.UniqueId) -ceq ([string]$plan.UniqueId) })
+        if ($matches.Count -ne 1) { throw 'Disk identity no longer resolves uniquely.' }
+        $d = $matches[0]
+        if ($d.Number -ne $plan.Number -or ([string]$d.SerialNumber) -cne ([string]$plan.SerialNumber) -or ([uint64]$d.Size) -ne ([uint64]$plan.Size) -or ([string]$d.FriendlyName) -cne ([string]$plan.FriendlyName)) { throw 'Disk changed; refresh and review.' }
+        if ($d.IsBoot -ne $false -or $d.IsSystem -ne $false -or $d.IsOffline -ne $false -or $d.IsReadOnly -ne $false -or ([string]$d.BusType) -ne 'USB') { throw 'Protected, unavailable or non-USB disk.' }
+        if ($d.Number -eq (Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop).DiskNumber) { throw 'Windows OS disk is protected.' }
+        return $d
+    }
+    $d = Get-VerifiedTarget
+    if ($null -eq $d.NumberOfPartitions -or $d.NumberOfPartitions -ne 0) { throw 'Existing partitions detected. This version never erases existing partitions.' }
+    if ($d.PartitionStyle -notin @('RAW','GPT')) { throw 'Only RAW or empty GPT disks are supported.' }
+    if ($total + 2GB -gt [uint64]$d.Size) { throw 'Insufficient capacity including reserved space.' }
+    if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null }
+    $created = @()
+    foreach ($v in $vols) {
+        $d = Get-VerifiedTarget
+        if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization failed.' }
+        # The storage provider may reserve a small MSR partition automatically.
+        $p = New-Partition -InputObject $d -Size ([uint64]$v.Bytes) -Alignment 1MB -AssignDriveLetter -ErrorAction Stop
+        $d = Get-VerifiedTarget
+        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
+        if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
+        $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop
+        $d = Get-VerifiedTarget
+        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
+        $check = Get-Volume -Partition $p -ErrorAction Stop
+        if ($check.FileSystem -ne $v.FileSystem -or $check.FileSystemLabel -ne $v.Label) { throw 'Filesystem readback failed.' }
+        $created += ('{0}: {1} ({2})' -f $check.DriveLetter,$check.FileSystemLabel,$check.FileSystem)
+    }
+    [pscustomobject]@{Message=('Storage volumes created and verified: ' + ($created -join '; ') + '. Not bootable.')} | ConvertTo-Json -Compress
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
