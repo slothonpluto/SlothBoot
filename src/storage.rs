@@ -35,7 +35,7 @@ pub fn execute(plan:Plan)->Result<String,String>{
  let root=std::env::var_os("SystemRoot").ok_or("SystemRoot unavailable")?;
  let exe=std::path::PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
  let mut cmd=std::process::Command::new(exe);
- cmd.args(["-NoProfile","-NonInteractive","-Command",include_str!("storage_builder.ps1")]).env("SLOTHBOOT_STORAGE_PLAN",serde_json::to_string(&plan).map_err(|e|e.to_string())?);
+ cmd.args(["-NoProfile","-NonInteractive","-Command",include_str!("storage_builder.ps1")]).env("SLOTHBOOT_STORAGE_PLAN",serde_json::to_string(&plan).map_err(|e|e.to_string())?).env("SLOTHBOOT_APP_PATH",std::env::current_exe().map_err(|e|e.to_string())?);
  #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
  let output=cmd.output().map_err(|e|e.to_string())?;
  if !output.status.success(){return Err(format!("{} Some new partitions may remain if a build was interrupted.",String::from_utf8_lossy(&output.stderr).trim()));}
