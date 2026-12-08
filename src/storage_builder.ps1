@@ -29,6 +29,9 @@ try {
         if ($d.Number -eq (Get-Partition -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop).DiskNumber) { throw 'Windows OS disk is protected.' }
         return $d
     }
+    $ventoyFirst = $null
+    $ventoyWork = $null
+    if ($plan.Ventoy -eq $true -and ($plan.EraseWd -ne $true -or $vols[0].FileSystem -cne 'exFAT' -or [uint64]$vols[0].Bytes -lt 4GB)) { throw 'Ventoy requires WD erase mode and a first exFAT ISO volume of at least 4 GiB.' }
     $d = Get-VerifiedTarget
     if ($total + 2GB -gt [uint64]$d.Size) { throw 'Insufficient capacity including reserved space.' }
     if ($null -eq $d.NumberOfPartitions) { throw 'Partition count unavailable.' }
@@ -75,7 +78,38 @@ try {
             if ($existing.Count -ne $d.NumberOfPartitions -or @($existing | Where-Object { $_.IsBoot -ne $false -or $_.IsSystem -ne $false }).Count -gt 0) { throw 'Existing partition safety check failed.' }
         }
         $d = Get-VerifiedTarget
-        if ($d.PartitionStyle -ne 'RAW') {
+        if ($plan.Ventoy -eq $true) {
+            # Fetch the pinned official engine; do not redistribute it in SlothBoot packages.
+            $temp = [IO.Path]::GetTempPath()
+            $tempVolume = Get-Volume -FilePath $temp -ErrorAction Stop
+            if ($tempVolume.UniqueId -ne $systemVolume.UniqueId) { throw 'Temporary directory must be on Windows system volume.' }
+            $ventoyWork = Join-Path $temp ('SlothBoot-Ventoy-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $ventoyWork -ErrorAction Stop | Out-Null
+            $archive = Join-Path $ventoyWork 'ventoy.zip'
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-windows.zip' -OutFile $archive -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '082c478e8c432e1ac653899fcf50e3a4077a2851bc6112b5ddd30545962164a9') { throw 'Ventoy download hash mismatch; no disk changes made.' }
+            Expand-Archive -LiteralPath $archive -DestinationPath $ventoyWork -ErrorAction Stop
+            $engine = @(Get-ChildItem -LiteralPath $ventoyWork -Filter Ventoy2Disk.exe -Recurse -File)
+            if ($engine.Count -ne 1) { throw 'Ventoy executable not found uniquely.' }
+            $engineDir = $engine[0].Directory.FullName
+            $done = Join-Path $engineDir 'cli_done.txt'
+            if (Test-Path -LiteralPath $done) { throw 'Unexpected existing Ventoy result.' }
+            $reserveMiB = [int64][Math]::Floor(([decimal]$d.Size - [decimal]$vols[0].Bytes - 64MB) / 1MB)
+            if ($reserveMiB -lt 1024 -or $reserveMiB -gt [int]::MaxValue) { throw 'Ventoy reserve size unsupported.' }
+            $d = Get-VerifiedTarget
+            $cli = @('VTOYCLI','/I',('/PhyDrive:' + $d.Number),'/GPT','/FS:EXFAT',('/R:' + $reserveMiB))
+            $proc = Start-Process -FilePath $engine[0].FullName -WorkingDirectory $engineDir -ArgumentList $cli -Wait -PassThru -ErrorAction Stop
+            if (-not (Test-Path -LiteralPath $done) -or (Get-Content -LiteralPath $done -Raw).Trim() -ne '0') { throw "Ventoy install failed or result missing. Logs: $engineDir" }
+            Update-HostStorageCache -ErrorAction Stop
+            $d = Get-VerifiedTarget
+            $vp = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset)
+            if ($d.PartitionStyle -ne 'GPT' -or $vp.Count -ne 2 -or $vp[1].Size -lt 31MB -or $vp[1].Size -gt 33MB -or [string]$vp[1].GptType -ine '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}') { throw 'Ventoy GPT layout differs from expected. Inspect before retrying.' }
+            $ventoyFirst = $vp[0]
+            if ($ventoyFirst.Size -lt [uint64]$vols[0].Bytes -or $ventoyFirst.Size -gt ([uint64]$vols[0].Bytes + 128MB)) { throw 'Ventoy library size differs from planned size.' }
+            $vv = Get-Volume -Partition $ventoyFirst -ErrorAction Stop
+            if ($vv.FileSystem -ine 'exFAT' -or $vv.FileSystemLabel -ine 'Ventoy' -or [string]$vv.DriveLetter -notmatch '^[A-Za-z]$') { throw 'Ventoy data partition verification failed.' }
+        } elseif ($d.PartitionStyle -ne 'RAW') {
             Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop | Out-Null
             $d = Get-VerifiedTarget
             if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -ne 0) { throw 'Clear verification failed. Inspect target before retrying.' }
@@ -89,21 +123,27 @@ try {
         $d = Get-VerifiedTarget
         if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization failed.' }
         # The storage provider may reserve a small MSR partition automatically.
-        $argsNew = @{InputObject=$d;Size=([uint64]$v.Bytes);Alignment=1MB;ErrorAction='Stop'}
-        if ($v.FileSystem -cne 'Unformatted') { $argsNew.AssignDriveLetter = $true }
-        $p = New-Partition @argsNew
-        $d = Get-VerifiedTarget
-        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
-        if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
+        $isVentoyLibrary = $plan.Ventoy -eq $true -and $index -eq 0
+        if ($isVentoyLibrary) {
+            $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $ventoyFirst.PartitionNumber -ErrorAction Stop
+            if ($p.Offset -ne $ventoyFirst.Offset -or $p.Size -ne $ventoyFirst.Size) { throw 'Ventoy library changed.' }
+        } else {
+            $argsNew = @{InputObject=$d;Size=([uint64]$v.Bytes);Alignment=1MB;ErrorAction='Stop'}
+            if ($v.FileSystem -cne 'Unformatted') { $argsNew.AssignDriveLetter = $true }
+            $p = New-Partition @argsNew
+            $d = Get-VerifiedTarget
+            $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
+            if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
+        }
         if ($v.FileSystem -ceq 'Unformatted') {
             $created += ('Partition {0}: {1} (unformatted, no OS installed)' -f $p.PartitionNumber,$v.Label)
             continue
         }
-        $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop
+        if (-not $isVentoyLibrary) { $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop }
         $d = Get-VerifiedTarget
         $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
         $check = Get-Volume -Partition $p -ErrorAction Stop
-        if ($check.FileSystem -ne $v.FileSystem -or $check.FileSystemLabel -ne $v.Label) { throw 'Filesystem readback failed.' }
+        if ($check.FileSystem -ne $v.FileSystem -or (-not $isVentoyLibrary -and $check.FileSystemLabel -ne $v.Label) -or ($isVentoyLibrary -and $check.FileSystemLabel -ine 'Ventoy')) { throw 'Filesystem readback failed.' }
         $records = @($archives[$index])
         if ($records.Count -gt 0) {
             if ([string]$check.DriveLetter -notmatch '^[A-Za-z]$') { throw 'ISO archive has no assigned letter.' }
@@ -125,7 +165,8 @@ try {
         }
         $created += ('{0}: {1} ({2}; {3} verified ISO files)' -f $check.DriveLetter,$check.FileSystemLabel,$check.FileSystem,$records.Count)
     }
-    [pscustomobject]@{Message=('Storage volumes created and verified: ' + ($created -join '; ') + '. Not bootable.')} | ConvertTo-Json -Compress
+    $suffix = if ($plan.Ventoy -eq $true) { '. Ventoy installed; reboot and test supported ISO boot. Custom SlothBoot dashboard not installed. Logs: ' + $ventoyWork } else { '. Not bootable.' }
+    [pscustomobject]@{Message=('Volumes created and verified: ' + ($created -join '; ') + $suffix)} | ConvertTo-Json -Compress
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
