@@ -93,7 +93,8 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ui.columns(2,|cols|{
  for (i,p) in entries.iter().enumerate(){
  let selected=i==self.boot_selected;
- let response=cols[0].add_sized([cols[0].available_width(),56.0],egui::Button::new(RichText::new(format!("{}   {}",if selected{"▶"}else{" "},p.name)).size(19.0).color(if selected{accent}else{Color32::LIGHT_GRAY})).fill(if selected{accent.gamma_multiply(0.20)}else{Color32::from_rgb(20,24,21)}));
+ let width=cols[0].available_width();
+ let response=cols[0].add_sized([width,56.0],egui::Button::new(RichText::new(format!("{}   {}",if selected{"▶"}else{" "},p.name)).size(19.0).color(if selected{accent}else{Color32::LIGHT_GRAY})).fill(if selected{accent.gamma_multiply(0.20)}else{Color32::from_rgb(20,24,21)}));
  if response.clicked(){self.boot_selected=i;}
  }
  surface().show(&mut cols[1],|ui|{
