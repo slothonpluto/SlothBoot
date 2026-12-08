@@ -34,35 +34,11 @@ try {
     if ($null -eq $d.NumberOfPartitions) { throw 'Partition count unavailable.' }
     if ($plan.EraseWd -eq $true) {
         if (([string]$d.FriendlyName).Trim() -cne 'WD Game Drive' -or [uint64]$d.Size -ne 2000365289472) { throw 'WD hardware gate failed.' }
-        # Require the app to be run from the Windows system volume for this test.
         if ([string]::IsNullOrWhiteSpace($env:SLOTHBOOT_APP_PATH) -or [IO.Path]::GetPathRoot($env:SLOTHBOOT_APP_PATH).TrimEnd('\') -ine $env:SystemDrive) { throw 'Run SlothBoot from the Windows system drive, not from USB.' }
         $pagefiles = @(Get-CimInstance Win32_PageFileUsage -ErrorAction Stop)
         foreach ($pf in $pagefiles) {
             $root = [IO.Path]::GetPathRoot([string]$pf.Name)
-            if ($root -notmatch '^[A-Za-z]:\\
-    if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null }
-    $created = @()
-    foreach ($v in $vols) {
-        $d = Get-VerifiedTarget
-        if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization failed.' }
-        # The storage provider may reserve a small MSR partition automatically.
-        $p = New-Partition -InputObject $d -Size ([uint64]$v.Bytes) -Alignment 1MB -AssignDriveLetter -ErrorAction Stop
-        $d = Get-VerifiedTarget
-        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
-        if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
-        $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop
-        $d = Get-VerifiedTarget
-        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
-        $check = Get-Volume -Partition $p -ErrorAction Stop
-        if ($check.FileSystem -ne $v.FileSystem -or $check.FileSystemLabel -ne $v.Label) { throw 'Filesystem readback failed.' }
-        $created += ('{0}: {1} ({2})' -f $check.DriveLetter,$check.FileSystemLabel,$check.FileSystem)
-    }
-    [pscustomobject]@{Message=('Storage volumes created and verified: ' + ($created -join '; ') + '. Not bootable.')} | ConvertTo-Json -Compress
-} catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
-    exit 1
-}
-) { throw 'Unable to establish pagefile location.' }
+            if ($root -notmatch '^[A-Za-z]:\\$') { throw 'Unable to establish pagefile location.' }
             if ((Get-Partition -DriveLetter $root.Substring(0,1) -ErrorAction Stop).DiskNumber -eq $d.Number) { throw 'Active pagefile disk is protected.' }
         }
         if ($d.NumberOfPartitions -gt 0) {
