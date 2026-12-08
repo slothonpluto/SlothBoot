@@ -1,4 +1,4 @@
-//! Experimental physical storage builder. No existing-partition removal.
+//! Experimental physical storage builder. WD-only explicitly confirmed erase test.
 use super::{Disk,Partition,Purpose};
 use serde::{Serialize,Deserialize};
 #[derive(Serialize)]
@@ -6,12 +6,14 @@ use serde::{Serialize,Deserialize};
 pub struct Volume { label:String, file_system:String, bytes:u64 }
 #[derive(Serialize)]
 #[serde(rename_all="PascalCase")]
-pub struct Plan { number:u32, friendly_name:String, serial_number:String, unique_id:String, size:u64, confirmation:String, volumes:Vec<Volume> }
-pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str)->Result<Plan,String>{
+pub struct Plan { number:u32, friendly_name:String, serial_number:String, unique_id:String, size:u64, confirmation:String, erase_wd:bool, volumes:Vec<Volume> }
+pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str,erase_wd:bool)->Result<Plan,String>{
  if d.is_boot||d.is_system||!d.bus_type.eq_ignore_ascii_case("USB"){return Err("Only non-system USB disks are supported.".into());}
  let serial=d.serial_number.as_deref().filter(|s|!s.trim().is_empty()).ok_or("Disk has no serial number")?;
  let uid=d.unique_id.as_deref().filter(|s|!s.trim().is_empty()).ok_or("Disk has no unique ID")?;
- if confirmation!=format!("CREATE DISK {}",d.number){return Err("Enter the exact confirmation text.".into());}
+ if erase_wd && (d.friendly_name.trim()!="WD Game Drive"||d.size!=2_000_365_289_472){return Err("Erase test is restricted to the specified WD Game Drive, exact capacity 2000365289472 bytes.".into());}
+ let expected=if erase_wd{format!("ERASE WD GAME DRIVE {}",d.number)}else{format!("CREATE DISK {}",d.number)};
+ if confirmation!=expected{return Err("Enter the exact confirmation text.".into());}
  if parts.is_empty()||parts.len()>16||parts.len()!=sizes.len(){return Err("Choose 1–16 supported volumes.".into());}
  let mut total=0u64;let mut volumes=Vec::new();
  for (p,n) in parts.iter().zip(sizes){
@@ -24,7 +26,7 @@ pub fn make_plan(d:&Disk,parts:&[Partition],sizes:&[u64],confirmation:&str)->Res
  volumes.push(Volume{label:p.name.clone(),file_system:p.filesystem.clone(),bytes});
  }
  if total.checked_add(2<<30).ok_or("Size overflow")?>d.size{return Err("Insufficient capacity.".into());}
- Ok(Plan{number:d.number,friendly_name:d.friendly_name.clone(),serial_number:serial.into(),unique_id:uid.into(),size:d.size,confirmation:confirmation.into(),volumes})
+ Ok(Plan{number:d.number,friendly_name:d.friendly_name.clone(),serial_number:serial.into(),unique_id:uid.into(),size:d.size,confirmation:confirmation.into(),erase_wd,volumes})
 }
 #[derive(Deserialize)]
 struct Response { #[serde(rename="Message")] message:String }
@@ -43,9 +45,11 @@ pub fn execute(plan:Plan)->Result<String,String>{
 #[cfg(test)] mod tests{
  use super::*;
  fn disk()->Disk{Disk{number:1,friendly_name:"Test USB".into(),serial_number:Some("123".into()),unique_id:Some("abc".into()),size:64<<30,bus_type:"USB".into(),is_boot:false,is_system:false}}
- #[test]fn valid(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1").is_ok());}
- #[test]fn protects_system(){let mut d=disk();d.is_boot=true;assert!(make_plan(&d,&[Partition::default()],&[16],"CREATE DISK 1").is_err());}
- #[test]fn rejects_wrong_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 0").is_err());}
- #[test]fn rejects_bootable_purpose(){let p=Partition{purpose:Purpose::PortablePc,..Default::default()};assert!(make_plan(&disk(),&[p],&[16],"CREATE DISK 1").is_err());}
- #[test]fn rejects_overflow(){assert!(make_plan(&disk(),&[Partition::default()],&[64],"CREATE DISK 1").is_err());}
+ #[test]fn valid(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1",false).is_ok());}
+ #[test]fn protects_system(){let mut d=disk();d.is_boot=true;assert!(make_plan(&d,&[Partition::default()],&[16],"CREATE DISK 1",false).is_err());}
+ #[test]fn rejects_wrong_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 0",false).is_err());}
+ #[test]fn rejects_bootable_purpose(){let p=Partition{purpose:Purpose::PortablePc,..Default::default()};assert!(make_plan(&disk(),&[p],&[16],"CREATE DISK 1",false).is_err());}
+ #[test]fn wd_guard(){let mut d=disk();d.friendly_name="WD Game Drive".into();d.size=2_000_365_289_472;assert!(make_plan(&d,&[Partition::default()],&[16],"ERASE WD GAME DRIVE 1",true).is_ok());d.size-=512;assert!(make_plan(&d,&[Partition::default()],&[16],"ERASE WD GAME DRIVE 1",true).is_err());}
+ #[test]fn erase_requires_distinct_confirmation(){assert!(make_plan(&disk(),&[Partition::default()],&[16],"CREATE DISK 1",true).is_err());}
+ #[test]fn rejects_overflow(){assert!(make_plan(&disk(),&[Partition::default()],&[64],"CREATE DISK 1",false).is_err());}
 }
