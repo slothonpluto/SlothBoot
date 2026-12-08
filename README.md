@@ -1,8 +1,11 @@
 # SlothBoot Studio 0.2 — Dot Matrix Edition
 
-Windows Rust source update. The logo and capacity are drawn as actual 5x7 grids of circles; the UI uses dark rounded surfaces, larger controls, and the existing editable accent color. Profiles from v0.1 retain the same JSON schema.
+Windows Rust source update. The logo and capacity are drawn as actual 5x7 grids of circles; the UI uses dark rounded surfaces, larger controls, and the existing editable accent color. Profile import/export is supported; compatibility with earlier profiles requires testing.
 
-## Build and package
+## Install and run (end users)
+Download SlothBoot-Setup.exe from a successful GitHub build or release and run the installation wizard. Alternatively, run SlothBoot-Portable.exe directly. Rust, Visual Studio and Inno Setup are build-machine tools only; end users should not need them. Windows MSVC builds are configured for static CRT linkage. Windows 10/11 and compatible graphics drivers are still required. Standalone operation on a clean Windows system has not yet been verified. Packages are unsigned.
+
+## Build and package (developers only)
 1. On Windows, install Rust and the Visual Studio C++ build tools if not already installed.
 2. For the optional setup installer, install Inno Setup 6 (https://jrsoftware.org/isinfo.php).
 3. Double-click Build.cmd. It runs the tests, builds release, copies the portable EXE to dist, and invokes Inno Setup if present.
