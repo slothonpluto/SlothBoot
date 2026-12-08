@@ -15,7 +15,7 @@ impl Default for Partition { fn default()->Self { Self{name:"New volume".into(),
 struct Disk { number:u32, friendly_name:String, serial_number:Option<String>, #[serde(rename="UniqueId")] unique_id:Option<String>, size:u64, bus_type:String, is_boot:bool, is_system:bool }
 #[derive(Serialize, Deserialize)]
 struct Profile { partitions:Vec<Partition>, accent:[u8;3] }
-struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>>, scan_job:Option<std::sync::mpsc::Receiver<Result<ScanResult,String>>>, scan_started:bool, scan_status:String, storage_confirmation:String, storage_job:Option<std::sync::mpsc::Receiver<Result<String,String>>> }
+struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>>, scan_job:Option<std::sync::mpsc::Receiver<Result<ScanResult,String>>>, scan_started:bool, scan_status:String, storage_confirmation:String, erase_wd:bool, storage_job:Option<std::sync::mpsc::Receiver<Result<String,String>>> }
 // Read-only enumeration. CIM is a diagnostic fallback, never a trusted provisioning source.
 struct ScanResult { disks:Vec<Disk>, message:String }
 fn ps_json<T:serde::de::DeserializeOwned>(script:&str)->Result<T,String>{
@@ -51,7 +51,7 @@ fn allocation(cap:u64, parts:&[Partition])->Result<Vec<u64>,String>{
  for p in parts { let size=if p.remaining {n+=1;free/count+u64::from(n<=free%count)} else {p.gib}; if size==0 || p.name.trim().is_empty(){return Err("Each volume needs a name and positive capacity".into())} result.push(size); }
  if parts.is_empty(){return Err("Add at least one partition".into())} Ok(result)
 }
-impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Planning mode: no physical writes enabled".into(),tab:0,boot_selected:0,image_job:None,scan_job:None,scan_started:false,scan_status:"Not scanned".into(),storage_confirmation:String::new(),storage_job:None} } }
+impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Planning mode: no physical writes enabled".into(),tab:0,boot_selected:0,image_job:None,scan_job:None,scan_started:false,scan_status:"Not scanned".into(),storage_confirmation:String::new(),erase_wd:false,storage_job:None} } }
 fn dot_text(ui: &mut egui::Ui, text: &str, pitch: f32, color: Color32) {
  let (r, _) = ui.allocate_exact_size(egui::vec2(text.chars().count() as f32 * 6.0 * pitch, 8.0*pitch), egui::Sense::hover());
  for (i,c) in text.to_ascii_uppercase().chars().enumerate() {
@@ -72,7 +72,7 @@ fn surface() -> egui::Frame { egui::Frame::new().fill(Color32::from_rgb(20,24,21
 impl App {
  fn start_scan(&mut self){
  if self.scan_job.is_some(){return;}
- self.storage_confirmation.clear();self.selected=None;self.disks.clear();self.scan_started=true;self.scan_status="Detecting physical drives...".into();
+ self.storage_confirmation.clear();self.erase_wd=false;self.selected=None;self.disks.clear();self.scan_started=true;self.scan_status="Detecting physical drives...".into();
  let(tx,rx)=std::sync::mpsc::channel();self.scan_job=Some(rx);
  std::thread::spawn(move||{let _=tx.send(scan());});
  }
@@ -101,7 +101,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ctx.set_visuals(visuals);
  let mut style=(*ctx.style()).clone(); style.spacing.item_spacing=egui::vec2(10.0,10.0); style.spacing.button_padding=egui::vec2(12.0,8.0); style.spacing.interact_size.y=32.0; ctx.set_style(style);
  egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
- let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  0.3 STORAGE ALPHA").color(accent).monospace());
+ let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  0.3 WD TEST").color(accent).monospace());
  ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} });
  surface().show(ui,|ui|{
  ui.set_min_width(ui.available_width());
@@ -161,14 +161,19 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  if self.image_job.is_some(){ui.spinner();}
  ui.separator();
  ui.heading("Build physical storage (experimental)");
- ui.label("Administrator required. Empty USB disks only; existing partitions are never erased. No bootloader or OS installation. Back up the disk and disconnect other removable drives before testing.");
+ ui.label("Administrator required. Empty USB disks by default. Optional WD-only erase test removes all existing partitions and data. No bootloader or OS installation.");
  if let Some(d)=self.selected.and_then(|i|self.disks.get(i)){
  ui.label(format!("Target: Disk {} — {} — {} GiB",d.number,d.friendly_name,d.size>>30));
- ui.label(format!("Type CREATE DISK {} to confirm this target.",d.number));
+ let wd=d.friendly_name.trim()=="WD Game Drive"&&d.size==2_000_365_289_472&&d.bus_type.eq_ignore_ascii_case("USB")&&!d.is_boot&&!d.is_system;
+ if !wd{self.erase_wd=false;}
+ if ui.add_enabled(wd&&self.storage_job.is_none(),egui::Checkbox::new(&mut self.erase_wd,"ERASE AND REBUILD WD GAME DRIVE (test mode)")).changed(){self.storage_confirmation.clear();}
+ let phrase=if self.erase_wd{format!("ERASE WD GAME DRIVE {}",d.number)}else{format!("CREATE DISK {}",d.number)};
+ if self.erase_wd{ui.colored_label(Color32::LIGHT_RED,"ALL partitions and files on the selected WD drive will be lost. Disconnect other USB disks. Run SlothBoot from the Windows system drive.");}
+ ui.label(format!("Type {phrase} to confirm this target."));
  ui.text_edit_singleline(&mut self.storage_confirmation);
- let plan=match &sizes{Ok(s)=>storage::make_plan(d,&self.profile.partitions,s,&self.storage_confirmation),Err(e)=>Err(e.clone())};
+ let plan=match &sizes{Ok(s)=>storage::make_plan(d,&self.profile.partitions,s,&self.storage_confirmation,self.erase_wd),Err(e)=>Err(e.clone())};
  if let Err(e)=&plan{ui.label(e);}
- if ui.add_enabled(plan.is_ok()&&self.storage_job.is_none()&&self.image_job.is_none()&&self.scan_job.is_none(),egui::Button::new("CREATE STORAGE PARTITIONS")).clicked(){
+ if ui.add_enabled(plan.is_ok()&&self.storage_job.is_none()&&self.image_job.is_none()&&self.scan_job.is_none(),egui::Button::new(if self.erase_wd{"ERASE WD AND BUILD STORAGE"}else{"CREATE STORAGE PARTITIONS"})).clicked(){
  if let Ok(plan)=plan{let(tx,rx)=std::sync::mpsc::channel();self.storage_job=Some(rx);self.storage_confirmation.clear();self.status="Checking target and creating storage volumes... Do not unplug the disk.".into();std::thread::spawn(move||{let _=tx.send(storage::execute(plan));});}
  }
  }else{ui.label("Select a detected physical USB disk first.");}
