@@ -1,7 +1,10 @@
 # Development roadmap and resume point
 
-## v0.2 — Current prototype
+## v0.2 — Previous successful Windows CI prototype
 Rust egui GUI with real dot-matrix logo/capacity, custom accent, dynamic volume editor, source image paths, profile import/export, read-only Windows disk discovery and boot menu preview. Windows portable and installer packaging via GitHub Actions. Static CRT linkage configured; clean Windows testing pending. No physical writes.
+
+## v0.3 alpha — In progress
+Added raw GPT test image creation with FAT32/unformatted partitions and internal verification, with no existing-file overwrite. Desktop boot preview now supports keyboard/mouse selection. New CI and external image validation pending. The raw .img is not a VHDX or bootable drive; physical provisioning is disabled.
 
 ## Next: v0.3 — Safe provisioning
 1. Confirm latest CI result, download portable and setup artifacts, test both on clean Windows 10/11 without dev tools.
