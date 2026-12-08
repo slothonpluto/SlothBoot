@@ -1,4 +1,4 @@
-# SlothBoot Studio 0.2 — Dot Matrix Edition
+# SlothBoot Studio 0.3.0-alpha.1 — Dot Matrix Edition
 
 Windows Rust source update. The logo and capacity are drawn as actual 5x7 grids of circles; the UI uses dark rounded surfaces, larger controls, and the existing editable accent color. Profile import/export is supported; compatibility with earlier profiles requires testing.
 
@@ -18,5 +18,10 @@ Download SlothBoot-Setup.exe from a successful GitHub build or release and run t
 
 Portable means no installer is required; the Windows runtime and graphics support are still required. Profiles are saved to locations the user chooses. The installer is per-user and includes Start menu and optional desktop shortcuts plus uninstall support. Packages are unsigned.
 
+## Experimental test disk image
+The 0.3 alpha adds a file-only GPT builder, using 512-byte sectors and 1 MiB alignment, with FAT32 formatting and readback checks. In Layout choose Simulated drive and set 3–32 GiB, add Storage or Custom volumes, and choose FAT32 or Unformatted. In Review choose Create New Test Image and save a new .img path. The file may require its full capacity on the host. Existing files are refused. Incomplete new files can remain on failure. The provisional 2 GiB allowance is left unallocated; no boot partition is installed. No raw physical disks are written. This image is not bootable. Automated tests cover allocation, invalid layouts, creating and reopening a FAT32 image and refusing an existing output. New CI results and independent image inspection are pending.
+
+The boot preview now includes keyboard up/down and mouse selection with a selected-entry details panel. It is not a pre-OS runtime.
+
 ## Limitations
-This source was not compiled in the authoring environment. Real formatting, bootloader installation, ARM deployment and controller runtime remain disabled/unimplemented. No physical disk writes. The boot screen is a preview. Dot-matrix rendering is currently limited to the logo and numeric capacity. This version does not include an animated mascot or custom executable icon.
+The previous 0.2 Windows CI build passed and produced both packages; this alpha needs its own CI and clean-machine tests. Real formatting, bootloader installation, ARM deployment and controller runtime remain disabled/unimplemented. No physical disk writes. The boot screen is a preview. Dot-matrix rendering is currently limited to the logo and numeric capacity. This version does not include an animated mascot or custom executable icon.
