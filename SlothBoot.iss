@@ -1,7 +1,7 @@
 [Setup]
 AppId=SlothBootStudio
 AppName=SlothBoot Studio
-AppVersion=0.3.0-alpha.4
+AppVersion=1.0.0-preview.1
 DefaultDirName={localappdata}\Programs\SlothBoot
 DefaultGroupName=SlothBoot
 PrivilegesRequired=lowest
