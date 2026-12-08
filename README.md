@@ -1,4 +1,4 @@
-# SlothBoot Studio 0.3.0-alpha.1 — Dot Matrix Edition
+# SlothBoot Studio 0.3.0-alpha.2 — Dot Matrix Edition
 
 Windows Rust source update. The logo and capacity are drawn as actual 5x7 grids of circles; the UI uses dark rounded surfaces, larger controls, and the existing editable accent color. Profile import/export is supported; compatibility with earlier profiles requires testing.
 
@@ -23,5 +23,8 @@ The 0.3 alpha adds a file-only GPT builder, using 512-byte sectors and 1 MiB ali
 
 The boot preview now includes keyboard up/down and mouse selection with a selected-entry details panel. It is not a pre-OS runtime.
 
+## Experimental physical storage builder
+Select a detected empty USB disk, configure 1–16 storage/custom volumes with NTFS, exFAT or FAT32 (FAT32 limited to 32 GiB), use labels of at most 11 ASCII characters, and open Review. Run as administrator. Read the target details and type CREATE DISK <number> before clicking Create Storage Partitions. The backend rechecks disk identity, size, system flags and absence of existing partitions, initializes GPT if RAW, creates and formats new partitions, and verifies the filesystem. It refuses existing partitions; no Clear-Disk or Remove-Partition command is used. It may leave new partitions after an interruption. This is experimental, not bootable, and has not been tested on physical hardware. Back up data and use a disposable empty USB drive for the first hardware test. Do not erase an existing WD drive to work around a rejection.
+
 ## Limitations
-The previous 0.2 Windows CI build passed and produced both packages; this alpha needs its own CI and clean-machine tests. Real formatting, bootloader installation, ARM deployment and controller runtime remain disabled/unimplemented. No physical disk writes. The boot screen is a preview. Dot-matrix rendering is currently limited to the logo and numeric capacity. This version does not include an animated mascot or custom executable icon.
+The previous 0.2 Windows CI build passed and produced both packages; this alpha needs its own CI and clean-machine tests. Existing-partition erasure, bootloader installation, ARM deployment and controller runtime remain disabled/unimplemented. Physical writes are restricted to experimental empty USB storage creation. The boot screen is a preview. Dot-matrix rendering is currently limited to the logo and numeric capacity. This version does not include an animated mascot or custom executable icon.
