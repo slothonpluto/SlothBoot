@@ -1,0 +1,3 @@
+# Link the C runtime into Windows MSVC binaries to reduce runtime prerequisites.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
