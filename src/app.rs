@@ -65,7 +65,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ctx.set_visuals(visuals);
  let mut style=(*ctx.style()).clone(); style.spacing.item_spacing=egui::vec2(10.0,10.0); style.spacing.button_padding=egui::vec2(12.0,8.0); style.spacing.interact_size.y=32.0; ctx.set_style(style);
  egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
- let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  1.0 PREVIEW 3 / WD TEST").color(accent).monospace());
+ let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  1.0 PREVIEW 4 / WD TEST").color(accent).monospace());
  ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} if ui.button("Downloads / updates").clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/slothonpluto/SlothBoot/releases"));} });
  surface().show(ui,|ui|{
  ui.set_min_width(ui.available_width());
