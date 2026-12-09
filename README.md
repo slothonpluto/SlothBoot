@@ -1,4 +1,4 @@
-# SlothBoot Studio — 1.0 preview 2
+# SlothBoot Studio — 1.0 preview 3
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
 ## Download
@@ -27,3 +27,6 @@ See [test checklist](docs/TESTING.md). Physical writes are experimental; the app
 - Build.cmd / SlothBoot.iss: local developer packaging
 
 See [product specification](docs/PRODUCT-SPEC.md) and [roadmap](docs/ROADMAP.md). Prior source is retained in Git history and the archive/pre-clean-rebuild branch.
+
+## Preview 3: image assignment fix
+If Review reports Portable PC images are blocking the build, click Move Portable ISOs to ISO Library. This changes profile assignments only, does not delete source files or change sizes, and leaves non-ISO files for manual review. Full portable OS installation is not implemented. New image browsing is enabled only for ISO Library.
