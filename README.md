@@ -1,8 +1,8 @@
-# SlothBoot Studio — 1.0 preview 5
+# SlothBoot Studio — 1.0 preview 6
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
 ## Download
-Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. Sign in to GitHub with access to this private repo. Binaries are unsigned. The in-app Downloads / updates link opens Releases, not an automatic updater.
+Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. The repository is public. Binaries are unsigned. SlothBoot checks for updates on startup; installation remains user-initiated.
 
 ## What works in source
 - Green dot-matrix GUI, customizable accent, editable volume layout, profile import/export, and read-only Windows drive detection.
@@ -36,3 +36,6 @@ The executable requests administrator privileges through its embedded Windows ma
 
 ## Preview 5: startup updates and storage diagnostics
 SlothBoot automatically checks published public GitHub preview releases on launch. No token is used. Builds embed the CI run number and the checker only offers higher-numbered complete releases with portable, setup and checksum assets. While a build is active the update download link is disabled. Unsigned executables are not silently installed by the elevated application; click Get update to open the release and install manually. Secure unattended installation requires a trusted signing and update-verification setup. The repository must be publicly readable for the anonymous check. Multi-partition diagnostics now identify the failing stage and verified volumes; formatting and boot success still require hardware testing.
+
+## Preview 6: complete WD layout and storage readback
+The WD preset now reserves 200 GiB for ISOs, 256 GiB each for Windows and Zorin, 64 GiB for Pi OS, and the remaining allocatable space for exFAT files. Windows, Zorin and Pi partitions are unformatted reservations only. The Windows backend now checks required Storage cmdlet parameters before writing, waits for partition metadata without repeating destructive operations, and verifies every requested partition at the end. Hardware and boot validation still required. No portable OS or ARM deployment in this preview.
