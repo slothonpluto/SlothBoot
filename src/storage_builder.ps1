@@ -2,6 +2,8 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$stage = 'Read build plan'
+$created = @()
 try {
     $plan = ConvertFrom-Json -InputObject $env:SLOTHBOOT_STORAGE_PLAN
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -32,9 +34,11 @@ try {
     $ventoyFirst = $null
     $ventoyWork = $null
     if ($plan.Ventoy -eq $true -and ($plan.EraseWd -ne $true -or $vols[0].FileSystem -cne 'exFAT' -or [uint64]$vols[0].Bytes -lt 4GB)) { throw 'Ventoy requires WD erase mode and a first exFAT ISO volume of at least 4 GiB.' }
+    $stage = 'Verify target and capacity'
     $d = Get-VerifiedTarget
     if ($total + 2GB -gt [uint64]$d.Size) { throw 'Insufficient capacity including reserved space.' }
     if ($null -eq $d.NumberOfPartitions) { throw 'Partition count unavailable.' }
+    $stage = 'Validate source images'
     # Validate all ISO sources before making any changes; restrict sources to Windows volume.
     $systemVolume = Get-Volume -DriveLetter ($env:SystemDrive.TrimEnd(':')) -ErrorAction Stop
     $archives = @{}
@@ -64,6 +68,7 @@ try {
         if ($records.Count -gt 0 -and $bytes + 64MB -gt [uint64]$v.Bytes) { throw 'ISO archive exceeds its allocated space.' }
         $archives[$index] = $records
     }
+    $stage = 'Verify erase safety'
     if ($plan.EraseWd -eq $true) {
         if (([string]$d.FriendlyName).Trim() -cne 'WD Game Drive' -or [uint64]$d.Size -ne 2000365289472) { throw 'WD hardware gate failed.' }
         if ([string]::IsNullOrWhiteSpace($env:SLOTHBOOT_APP_PATH) -or [IO.Path]::GetPathRoot($env:SLOTHBOOT_APP_PATH).TrimEnd('\') -ine $env:SystemDrive) { throw 'Run SlothBoot from the Windows system drive, not from USB.' }
@@ -79,6 +84,7 @@ try {
         }
         $d = Get-VerifiedTarget
         if ($plan.Ventoy -eq $true) {
+            $stage = 'Download and verify Ventoy'
             # Fetch the pinned official engine; do not redistribute it in SlothBoot packages.
             $temp = [IO.Path]::GetTempPath()
             $tempVolume = Get-Volume -FilePath $temp -ErrorAction Stop
@@ -99,8 +105,10 @@ try {
             if ($reserveMiB -lt 1024 -or $reserveMiB -gt [int]::MaxValue) { throw 'Ventoy reserve size unsupported.' }
             $d = Get-VerifiedTarget
             $cli = @('VTOYCLI','/I',('/PhyDrive:' + $d.Number),'/GPT','/FS:EXFAT',('/R:' + $reserveMiB))
+            $stage = 'Install Ventoy'
             $proc = Start-Process -FilePath $engine[0].FullName -WorkingDirectory $engineDir -ArgumentList $cli -Wait -PassThru -ErrorAction Stop
             if (-not (Test-Path -LiteralPath $done) -or (Get-Content -LiteralPath $done -Raw).Trim() -ne '0') { throw "Ventoy install failed or result missing. Logs: $engineDir" }
+            $stage = 'Verify Ventoy partition layout'
             Update-HostStorageCache -ErrorAction Stop
             $d = Get-VerifiedTarget
             $vp = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset)
@@ -110,16 +118,27 @@ try {
             $vv = Get-Volume -Partition $ventoyFirst -ErrorAction Stop
             if ($vv.FileSystem -ine 'exFAT' -or $vv.FileSystemLabel -ine 'Ventoy' -or [string]$vv.DriveLetter -notmatch '^[A-Za-z]$') { throw 'Ventoy data partition verification failed.' }
         } elseif ($d.PartitionStyle -ne 'RAW') {
+            $stage = 'Clear existing WD partitions'
             Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop | Out-Null
             $d = Get-VerifiedTarget
             if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -ne 0) { throw 'Clear verification failed. Inspect target before retrying.' }
         }
     } elseif ($d.NumberOfPartitions -ne 0) { throw 'Existing partitions detected. Enable the separate WD erase test only for the approved disk.' }
     if ($d.PartitionStyle -notin @('RAW','GPT')) { throw 'Only RAW or empty GPT disks are supported.' }
-    if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null }
-    $created = @()
+    $stage = 'Initialize GPT'
+    if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null; Update-HostStorageCache -ErrorAction Stop }
+    $d = Get-VerifiedTarget
+    if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization did not verify.' }
+    # Verify the largest remaining contiguous extent before creating any additional volumes.
+    $required = [uint64]0
+    for ($i=0; $i -lt $vols.Count; $i++) {
+        if ($plan.Ventoy -eq $true -and $i -eq 0) { continue }
+        $required += [uint64]$vols[$i].Bytes
+    }
+    if ($required -gt [uint64]$d.LargestFreeExtent) { throw "Planned remaining partitions need $required bytes but only $($d.LargestFreeExtent) contiguous bytes are free." }
     for ($index=0; $index -lt $vols.Count; $index++) {
         $v = $vols[$index]
+        $stage = "Partition $($index+1)/$($vols.Count): $($v.Label) - create or locate"
         $d = Get-VerifiedTarget
         if ($d.PartitionStyle -ne 'GPT') { throw 'GPT initialization failed.' }
         # The storage provider may reserve a small MSR partition automatically.
@@ -131,6 +150,7 @@ try {
             $argsNew = @{InputObject=$d;Size=([uint64]$v.Bytes);Alignment=1MB;ErrorAction='Stop'}
             if ($v.FileSystem -cne 'Unformatted') { $argsNew.AssignDriveLetter = $true }
             $p = New-Partition @argsNew
+            Update-HostStorageCache -ErrorAction Stop
             $d = Get-VerifiedTarget
             $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
             if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
@@ -139,13 +159,26 @@ try {
             $created += ('Partition {0}: {1} (unformatted, no OS installed)' -f $p.PartitionNumber,$v.Label)
             continue
         }
+        $stage = "Partition $($index+1)/$($vols.Count): $($v.Label) - format"
         if (-not $isVentoyLibrary) { $volume = Format-Volume -Partition $p -FileSystem $v.FileSystem -NewFileSystemLabel $v.Label -Confirm:$false -ErrorAction Stop }
+        $stage = "Partition $($index+1)/$($vols.Count): $($v.Label) - verify filesystem"
+        Update-HostStorageCache -ErrorAction Stop
         $d = Get-VerifiedTarget
         $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
-        $check = Get-Volume -Partition $p -ErrorAction Stop
-        if ($check.FileSystem -ne $v.FileSystem -or (-not $isVentoyLibrary -and $check.FileSystemLabel -ne $v.Label) -or ($isVentoyLibrary -and $check.FileSystemLabel -ine 'Ventoy')) { throw 'Filesystem readback failed.' }
+        $expectedLabel = if ($isVentoyLibrary) { 'Ventoy' } else { $v.Label }
+        $check = $null
+        for ($attempt=0; $attempt -lt 10; $attempt++) {
+            $d = Get-VerifiedTarget
+            $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
+            $check = Get-Volume -Partition $p -ErrorAction SilentlyContinue
+            if ($null -ne $check -and $check.FileSystem -ieq $v.FileSystem -and ([string]$check.FileSystemLabel).Trim() -ieq $expectedLabel.Trim()) { break }
+            Start-Sleep -Milliseconds 500
+            Update-HostStorageCache -ErrorAction Stop
+        }
+        if ($null -eq $check -or $check.FileSystem -ine $v.FileSystem -or ([string]$check.FileSystemLabel).Trim() -ine $expectedLabel.Trim()) { throw "Filesystem readback failed. Expected $($v.FileSystem) / $expectedLabel; found $($check.FileSystem) / $($check.FileSystemLabel)." }
         $records = @($archives[$index])
         if ($records.Count -gt 0) {
+            $stage = "Partition $($index+1)/$($vols.Count): $($v.Label) - copy and verify ISOs"
             if ([string]$check.DriveLetter -notmatch '^[A-Za-z]$') { throw 'ISO archive has no assigned letter.' }
             $root = ('{0}:\' -f $check.DriveLetter)
             $folder = Join-Path $root 'ISO'
@@ -168,6 +201,8 @@ try {
     $suffix = if ($plan.Ventoy -eq $true) { '. Ventoy installed; reboot and test supported ISO boot. Custom SlothBoot dashboard not installed. Logs: ' + $ventoyWork } else { '. Not bootable.' }
     [pscustomobject]@{Message=('Volumes created and verified: ' + ($created -join '; ') + $suffix)} | ConvertTo-Json -Compress
 } catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
+    $detail = $_.Exception.Message
+    $completed = if ($created.Count -gt 0) { $created -join '; ' } else { 'none verified' }
+    [Console]::Error.WriteLine("Stage: $stage. Error: $detail. Verified volumes: $completed. Error ID: $($_.FullyQualifiedErrorId)")
     exit 1
 }
