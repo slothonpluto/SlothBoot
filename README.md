@@ -1,29 +1,29 @@
-# SlothBoot Studio 1.0.0-preview.1
+# SlothBoot Studio — 1.0 preview 2
+Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
-Experimental Windows drive creator, Rust + egui. **Not a stable or complete v1.0 release.** This preview includes a WD-specific physical drive test and optional Ventoy-based multiboot installation. The custom pre-OS dashboard, full portable OS deployment and controller runtime are not implemented.
+## Download
+Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. Sign in to GitHub with access to this private repo. Binaries are unsigned. The in-app Downloads / updates link opens Releases, not an automatic updater.
 
-## Download and install
-[Precompiled Windows releases](https://github.com/slothonpluto/SlothBoot/releases) or [Windows CI artifacts](https://github.com/slothonpluto/SlothBoot/actions). Download SlothBoot-Setup.exe or SlothBoot-Portable.exe from a successful build. No Rust, Visual Studio, API key or separate Ventoy installation is required for end users. The optional Ventoy mode downloads its pinned engine over the internet on each build; Windows 10/11 and compatible graphics drivers are required. Packages are unsigned; clean-machine testing is pending.
+## What works in source
+- Green dot-matrix GUI, customizable accent, editable volume layout, profile import/export, and read-only Windows drive detection.
+- GPT test-image creation, FAT32 formatting, and internal readback.
+- Experimental physical storage creation (empty USB, or separately confirmed WD-only erase test). NTFS, exFAT, FAT32 up to 32 GiB, and unformatted reservation.
+- ISO archive copying and SHA-256 verification; optional Ventoy-based multiboot mode for the matching WD test device, using pinned upstream Ventoy 1.1.18 downloaded on demand. The CLI and archive checksum are documented upstream; integration has not been hardware-tested.
+- Boot menu is a desktop design preview; the actual optional multiboot mode uses the upstream Ventoy menu.
 
-## First WD multiboot hardware test
-1. Back up the drive. Disconnect other external drives. Keep the executable and local ISO files on the Windows system volume, not the target; do not use cloud placeholders or junctions.
-2. Run SlothBoot as administrator from the Windows system drive and select the live WD Game Drive. Its expected size is 2000365289472 bytes; verify serial and disk number.
-3. In Layout, use Load WD starter layout (empty profile), then edit as needed: first ISO Library 200 GiB, Portable PC 256 GiB reserved unformatted, My Files uses remaining space as exFAT. Use simple filesystem labels no longer than 11 ASCII characters. The 2 GiB allowance is provisional.
-4. In Images, select one or more nonempty ISO files for the first library. Leave Portable PC images empty: full OS deployment is unsupported.
-5. Review the layout, enable WD erase mode and optional Install Ventoy multiboot engine. The latter requires exactly one ISO Library as first volume, at least 4 GiB. Click Build and approve the target-specific Yes/No dialog. This erases all existing data on that WD drive. Do not disconnect the drive or close the application while the build runs.
-6. The program preflights source paths, lengths, duplicate names, available capacity and SHA-256 hashes, checks disk identity and system protections, downloads the pinned upstream Ventoy 1.1.18 Windows ZIP and verifies its published SHA-256 before running the documented Windows CLI. No USB safety bypass or Secure Boot disable flag is used. It reserves space for additional partitions, verifies the resulting GPT layout, and copies selected ISO files with readback checks. The Ventoy library size is approximate and its volume label stays Ventoy. The temporary engine directory is retained for logs.
-7. Inspect Disk Management, check files, reboot using the firmware's one-time USB boot menu, and test a compatible ISO. Secure Boot may require upstream Ventoy key enrollment, depending on hardware; see the official documentation. Stop and report errors or partial completion rather than bypassing safety checks. This mode has not been verified on physical hardware or a boot VM.
-8. If Ventoy mode is unchecked, the ISO library is an exFAT file archive only and is not bootable. The storage-only mode supports NTFS, exFAT and FAT32 up to 32 GiB. Non-WD USB disks must be empty; the destructive erase option is WD model/capacity restricted, with live serial/unique-ID checks.
+## Hardware testing
+See [test checklist](docs/TESTING.md). Physical writes are experimental; the application does not erase a disk without a target-specific Yes/No confirmation and a separate WD erase toggle. No destructive operation runs during CI. No portable OS deployment, ARM deployment, actual custom graphical bootloader, controller runtime, or automatic in-app updates yet.
 
-## Known limitations
-- No custom bootable SlothBoot GUI yet; experimental boot mode uses upstream Ventoy's menu.
-- No automatic full Linux/Windows installation, ARM deployment, persistent live setup, or controller support.
-- Physical storage and Ventoy installation must be tested; CI tests logic and script syntax, not an actual USB drive.
-- No generic destructive formatting of existing partitions on other disks. No silent overwrite of existing images.
-- Local test image builder supports new raw nonbootable GPT images, 3–32 GiB in GUI, with FAT32 or unformatted volumes.
-- No in-app updater yet. Successful builds are configured to publish private GitHub prereleases with executable SHA-256 checksums; users must be authorized to access the repository. Release creation is not a claim of hardware validation.
+## Source layout
+- src/main.rs: application entrypoint
+- src/app.rs: desktop UI
+- src/model.rs: profile and disk types
+- src/planner.rs: partition sizing and tests
+- src/discovery.rs: read-only device detection
+- src/storage.rs: validated physical build plan and execution
+- src/storage_builder.ps1: guarded Windows backend
+- src/disk_image.rs: file-only GPT/FAT32 builder
+- .github/workflows/windows-build.yml: automated test, build, package and prerelease
+- Build.cmd / SlothBoot.iss: local developer packaging
 
-## Developer notes
-Build.cmd builds the portable EXE and optionally Inno Setup installer. CI compiles, tests, packages and publishes prereleases. The official Ventoy engine is fetched on demand rather than included in our distributed executables. See [Ventoy Windows CLI](https://www.ventoy.net/en/doc_windows_cli.html), [GPT layout](https://www.ventoy.net/en/doc_disk_layout_gpt.html), [upstream releases](https://github.com/ventoy/Ventoy/releases) and [license](https://www.ventoy.net/en/doc_license.html).
-- [Product specification](docs/PRODUCT-SPEC.md)
-- [Roadmap](docs/ROADMAP.md)
+See [product specification](docs/PRODUCT-SPEC.md) and [roadmap](docs/ROADMAP.md). Prior source is retained in Git history and the archive/pre-clean-rebuild branch.

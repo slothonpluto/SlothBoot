@@ -1,5 +1,5 @@
 //! Experimental physical storage builder. WD-only explicitly confirmed erase test.
-use super::{Disk,Partition,Purpose};
+use crate::model::{Disk,Partition,Purpose};
 use serde::{Serialize,Deserialize};
 #[derive(Serialize)]
 #[serde(rename_all="PascalCase")]
