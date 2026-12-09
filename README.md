@@ -1,4 +1,4 @@
-# SlothBoot Studio — 1.0 preview 4
+# SlothBoot Studio — 1.0 preview 5
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
 ## Download
@@ -33,3 +33,6 @@ If Review reports Portable PC images are blocking the build, click Move Portable
 
 ## Preview 4: Windows permissions
 The executable requests administrator privileges through its embedded Windows manifest at startup. Approve the UAC prompt; physical disk operations require elevation. The installer remains per-user and launches the application through the Windows shell. If you decline elevation, SlothBoot cannot start. The automatic prompt is pending CI and Windows launch verification.
+
+## Preview 5: startup updates and storage diagnostics
+SlothBoot automatically checks published public GitHub preview releases on launch. No token is used. Builds embed the CI run number and the checker only offers higher-numbered complete releases with portable, setup and checksum assets. While a build is active the update download link is disabled. Unsigned executables are not silently installed by the elevated application; click Get update to open the release and install manually. Secure unattended installation requires a trusted signing and update-verification setup. The repository must be publicly readable for the anonymous check. Multi-partition diagnostics now identify the failing stage and verified volumes; formatting and boot success still require hardware testing.
