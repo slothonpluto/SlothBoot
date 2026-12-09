@@ -4,6 +4,8 @@ $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $stage = 'Read build plan'
 $created = @()
+$verified = @()
+$partitionNumbers = @()
 try {
     $plan = ConvertFrom-Json -InputObject $env:SLOTHBOOT_STORAGE_PLAN
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -34,6 +36,11 @@ try {
     $ventoyFirst = $null
     $ventoyWork = $null
     if ($plan.Ventoy -eq $true -and ($plan.EraseWd -ne $true -or $vols[0].FileSystem -cne 'exFAT' -or [uint64]$vols[0].Bytes -lt 4GB)) { throw 'Ventoy requires WD erase mode and a first exFAT ISO volume of at least 4 GiB.' }
+    # Catch unavailable Storage-module parameters before any disk mutation.
+    $stage = 'Validate Windows Storage commands'
+    foreach ($entry in @(@{Name='New-Partition';Parameter='InputObject'}, @{Name='Format-Volume';Parameter='Partition'}, @{Name='Get-Volume';Parameter='Partition'})) {
+        if (-not (Get-Command $entry.Name -ErrorAction Stop).Parameters.ContainsKey($entry.Parameter)) { throw "Missing Storage command parameter: $($entry.Name) / $($entry.Parameter)" }
+    }
     $stage = 'Verify target and capacity'
     $d = Get-VerifiedTarget
     if ($total + 2GB -gt [uint64]$d.Size) { throw 'Insufficient capacity including reserved space.' }
@@ -152,10 +159,22 @@ try {
             $p = New-Partition @argsNew
             Update-HostStorageCache -ErrorAction Stop
             $d = Get-VerifiedTarget
-            $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
-            if ($p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw 'New partition verification failed.' }
+            $number = $p.PartitionNumber
+            $offset = $p.Offset
+            $stage = "Partition $($index+1)/$($vols.Count): $($v.Label) - wait for Windows storage metadata"
+            for ($attempt=0; $attempt -lt 20; $attempt++) {
+                $d = Get-VerifiedTarget
+                $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $number -ErrorAction SilentlyContinue
+                if ($null -ne $p -and $p.Offset -eq $offset -and $p.Size -eq [uint64]$v.Bytes -and $p.IsBoot -eq $false -and $p.IsSystem -eq $false) { break }
+                Start-Sleep -Milliseconds 500
+                Update-HostStorageCache -ErrorAction Stop
+            }
+            if ($null -eq $p -or $p.Offset -ne $offset -or $p.IsBoot -ne $false -or $p.IsSystem -ne $false -or $p.Size -ne [uint64]$v.Bytes) { throw "New partition verification failed: expected $($v.Bytes) bytes at offset $offset, found $($p.Size) bytes at offset $($p.Offset)." }
         }
+        if ($partitionNumbers -contains $p.PartitionNumber) { throw 'Partition number reused unexpectedly.' }
+        $partitionNumbers += $p.PartitionNumber
         if ($v.FileSystem -ceq 'Unformatted') {
+            $verified += [pscustomobject]@{Number=$p.PartitionNumber;Offset=$p.Offset;Size=$p.Size;FileSystem='Unformatted';Label=''}
             $created += ('Partition {0}: {1} (unformatted, no OS installed)' -f $p.PartitionNumber,$v.Label)
             continue
         }
@@ -167,7 +186,7 @@ try {
         $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
         $expectedLabel = if ($isVentoyLibrary) { 'Ventoy' } else { $v.Label }
         $check = $null
-        for ($attempt=0; $attempt -lt 10; $attempt++) {
+        for ($attempt=0; $attempt -lt 30; $attempt++) {
             $d = Get-VerifiedTarget
             $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $p.PartitionNumber -ErrorAction Stop
             $check = Get-Volume -Partition $p -ErrorAction SilentlyContinue
@@ -196,7 +215,21 @@ try {
                 if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $record.Hash) { throw 'ISO copy verification failed.' }
             }
         }
+        $verified += [pscustomobject]@{Number=$p.PartitionNumber;Offset=$p.Offset;Size=$p.Size;FileSystem=$v.FileSystem;Label=$expectedLabel}
         $created += ('{0}: {1} ({2}; {3} verified ISO files)' -f $check.DriveLetter,$check.FileSystemLabel,$check.FileSystem,$records.Count)
+    }
+    $stage = 'Final readback of every requested partition'
+    Update-HostStorageCache -ErrorAction Stop
+    $d = Get-VerifiedTarget
+    if ($verified.Count -ne $vols.Count) { throw 'Not all requested partitions were verified.' }
+    foreach ($record in $verified) {
+        $d = Get-VerifiedTarget
+        $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $record.Number -ErrorAction Stop
+        if ($p.Offset -ne $record.Offset -or $p.Size -ne $record.Size -or $p.IsBoot -ne $false -or $p.IsSystem -ne $false) { throw "Partition $($record.Number) changed during the build." }
+        if ($record.FileSystem -ne 'Unformatted') {
+            $v = Get-Volume -Partition $p -ErrorAction Stop
+            if ($v.FileSystem -ine $record.FileSystem -or ([string]$v.FileSystemLabel).Trim() -ine $record.Label.Trim()) { throw "Final filesystem readback failed for partition $($record.Number)." }
+        }
     }
     $suffix = if ($plan.Ventoy -eq $true) { '. Ventoy installed; reboot and test supported ISO boot. Custom SlothBoot dashboard not installed. Logs: ' + $ventoyWork } else { '. Not bootable.' }
     [pscustomobject]@{Message=('Volumes created and verified: ' + ($created -join '; ') + $suffix)} | ConvertTo-Json -Compress
