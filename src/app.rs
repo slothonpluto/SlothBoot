@@ -1,8 +1,8 @@
 //! Windows drive studio UI. Boot screen is a desktop preview.
 use eframe::egui::{self, Color32, RichText};
-use crate::{model::{Disk, Partition, Profile, Purpose}, discovery::{scan, ScanResult}, planner::allocation, storage, disk_image};
-pub(crate) struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>>, scan_job:Option<std::sync::mpsc::Receiver<Result<ScanResult,String>>>, scan_started:bool, scan_status:String, erase_wd:bool, ventoy:bool, storage_job:Option<std::sync::mpsc::Receiver<Result<String,String>>> }
-impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Ready — select a drive and configure partitions.".into(),tab:0,boot_selected:0,image_job:None,scan_job:None,scan_started:false,scan_status:"Not scanned".into(),erase_wd:false,ventoy:false,storage_job:None} } }
+use crate::{model::{Disk, Partition, Profile, Purpose}, discovery::{scan, ScanResult}, planner::allocation, storage, disk_image, updater};
+pub(crate) struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>>, scan_job:Option<std::sync::mpsc::Receiver<Result<ScanResult,String>>>, scan_started:bool, scan_status:String, erase_wd:bool, ventoy:bool, update_started:bool, update_status:String, available_update:Option<updater::Update>, update_job:Option<std::sync::mpsc::Receiver<Result<Option<updater::Update>,String>>>, storage_job:Option<std::sync::mpsc::Receiver<Result<String,String>>> }
+impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Ready — select a drive and configure partitions.".into(),tab:0,boot_selected:0,image_job:None,scan_job:None,scan_started:false,scan_status:"Not scanned".into(),erase_wd:false,ventoy:false,update_started:false,update_status:"Checking for updates...".into(),available_update:None,update_job:None,storage_job:None} } }
 fn dot_text(ui: &mut egui::Ui, text: &str, pitch: f32, color: Color32) {
  let (r, _) = ui.allocate_exact_size(egui::vec2(text.chars().count() as f32 * 6.0 * pitch, 8.0*pitch), egui::Sense::hover());
  for (i,c) in text.to_ascii_uppercase().chars().enumerate() {
@@ -34,6 +34,12 @@ fn move_portable_isos(parts:&mut [Partition])->usize{
  count
 }
 impl App {
+ fn check_updates(&mut self){
+ if self.update_job.is_some(){return;}
+ self.update_started=true;self.available_update=None;self.update_status="Checking for updates...".into();
+ let(tx,rx)=std::sync::mpsc::channel();self.update_job=Some(rx);
+ std::thread::spawn(move||{let _=tx.send(updater::check());});
+ }
  fn start_scan(&mut self){
  if self.scan_job.is_some(){return;}
  self.erase_wd=false;self.ventoy=false;self.selected=None;self.disks.clear();self.scan_started=true;self.scan_status="Detecting physical drives...".into();
@@ -43,6 +49,12 @@ impl App {
 }
 impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe::Frame){
  if !self.scan_started {self.start_scan();}
+ if !self.update_started {self.check_updates();}
+ if let Some(job)=&self.update_job{match job.try_recv(){
+ Ok(result)=>{match result{Ok(Some(update))=>{self.update_status=format!("New preview build {} available.",update.build);self.available_update=Some(update);},Ok(None)=>self.update_status="No newer published preview found.".into(),Err(e)=>self.update_status=e};self.update_job=None;},
+ Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.update_status="Update check stopped.".into();self.update_job=None;},
+ Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(250))
+ }}
  if let Some(job)=&self.storage_job {match job.try_recv(){Ok(result)=>{self.status=result.unwrap_or_else(|e|format!("Storage build failed: {e}"));self.storage_job=None;self.start_scan();},Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.status="Storage worker stopped; inspect target before retrying".into();self.storage_job=None;},Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(150))}}
  if let Some(job)=&self.scan_job{match job.try_recv(){
  Ok(result)=>{match result{Ok(r)=>{self.disks=r.disks;self.scan_status=r.message;},Err(e)=>{self.scan_status=e;}}self.scan_job=None;},
@@ -65,8 +77,13 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ctx.set_visuals(visuals);
  let mut style=(*ctx.style()).clone(); style.spacing.item_spacing=egui::vec2(10.0,10.0); style.spacing.button_padding=egui::vec2(12.0,8.0); style.spacing.interact_size.y=32.0; ctx.set_style(style);
  egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
- let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  1.0 PREVIEW 4 / WD TEST").color(accent).monospace());
- ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} if ui.button("Downloads / updates").clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/slothonpluto/SlothBoot/releases"));} });
+ let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new(format!("DRIVE STUDIO / {} / BUILD {}",env!("CARGO_PKG_VERSION"),updater::installed_build())).color(accent).monospace());
+ ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} if ui.add_enabled(self.storage_job.is_none()&&self.image_job.is_none(),egui::Button::new("Downloads / updates")).clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab(updater::RELEASES));} });
+ ui.horizontal_wrapped(|ui|{
+ ui.label(&self.update_status);
+ if ui.add_enabled(self.update_job.is_none(),egui::Button::new("Check again")).clicked(){self.check_updates();}
+ if let Some(update)=&self.available_update{if ui.add_enabled(self.storage_job.is_none()&&self.image_job.is_none(),egui::Button::new("Get update")).clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));}}
+ });
  surface().show(ui,|ui|{
  ui.set_min_width(ui.available_width());
  ui.horizontal_wrapped(|ui|{if ui.add_enabled(self.scan_job.is_none()&&self.storage_job.is_none(),egui::Button::new("Detect / refresh drives")).clicked(){self.start_scan();}if self.scan_job.is_some(){ui.spinner();}ui.color_edit_button_srgb(&mut self.profile.accent);ui.label("Accent color");});
@@ -157,7 +174,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  }else{ui.label("Select a detected physical USB disk first.");}
  if self.storage_job.is_some(){ui.spinner();ui.label("Storage operation running. Do not disconnect or close.");}}
  }
- ui.separator();ui.horizontal(|ui|{if ui.button("Save profile").clicked(){if let Some(p)=rfd::FileDialog::new().set_file_name("slothboot.json").save_file(){self.status=match serde_json::to_vec_pretty(&self.profile).map_err(|e|e.to_string()).and_then(|b|std::fs::write(p,b).map_err(|e|e.to_string())){Ok(())=>"Profile saved".into(),Err(e)=>e};}}if ui.button("Load profile").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Profile",&["json"]).pick_file(){match std::fs::read(p).map_err(|e|e.to_string()).and_then(|b|serde_json::from_slice::<Profile>(&b).map_err(|e|e.to_string())){Ok(p)=>{self.profile=p;self.status="Profile loaded".into()},Err(e)=>self.status=e}}}});ui.label(&self.status);
+ ui.separator();ui.horizontal(|ui|{if ui.button("Save profile").clicked(){if let Some(p)=rfd::FileDialog::new().set_file_name("slothboot.json").save_file(){self.status=match serde_json::to_vec_pretty(&self.profile).map_err(|e|e.to_string()).and_then(|b|std::fs::write(p,b).map_err(|e|e.to_string())){Ok(())=>"Profile saved".into(),Err(e)=>e};}}if ui.button("Load profile").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Profile",&["json"]).pick_file(){match std::fs::read(p).map_err(|e|e.to_string()).and_then(|b|serde_json::from_slice::<Profile>(&b).map_err(|e|e.to_string())){Ok(p)=>{self.profile=p;self.status="Profile loaded".into()},Err(e)=>self.status=e}}}});ui.label(&self.status);if ui.button("Copy build result").clicked(){ui.ctx().copy_text(self.status.clone());}
  }); }); }}
 
 #[cfg(test)] mod tests {use super::*; #[test] fn move_iso_preserves_non_iso_and_size(){let mut p=vec![Partition{purpose:Purpose::IsoLibrary,..Default::default()},Partition{purpose:Purpose::PortablePc,gib:256,images:vec!["mint.ISO".into(),"disk.img".into()],..Default::default()}];assert_eq!(move_portable_isos(&mut p),1);assert_eq!(p[0].images.len(),1);assert_eq!(p[1].images.len(),1);assert_eq!(p[1].gib,256);}}
