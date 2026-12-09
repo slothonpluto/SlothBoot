@@ -1,7 +1,7 @@
 [Setup]
 AppId=SlothBootStudio
 AppName=SlothBoot Studio
-AppVersion=1.0.0-preview.3
+AppVersion=1.0.0-preview.4
 DefaultDirName={localappdata}\Programs\SlothBoot
 DefaultGroupName=SlothBoot
 PrivilegesRequired=lowest
@@ -19,4 +19,4 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Name: "{group}\SlothBoot Studio"; Filename: "{app}\SlothBoot.exe"
 Name: "{userdesktop}\SlothBoot Studio"; Filename: "{app}\SlothBoot.exe"; Tasks: desktopicon
 [Run]
-Filename: "{app}\SlothBoot.exe"; Description: "Launch SlothBoot Studio"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\SlothBoot.exe"; Description: "Launch SlothBoot Studio"; Flags: nowait postinstall skipifsilent shellexec
