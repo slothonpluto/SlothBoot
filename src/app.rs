@@ -20,6 +20,19 @@ fn dot_text(ui: &mut egui::Ui, text: &str, pitch: f32, color: Color32) {
  }
 }
 fn surface() -> egui::Frame { egui::Frame::new().fill(Color32::from_rgb(20,24,21)).corner_radius(14).inner_margin(egui::Margin::same(14)) }
+// An ISO can be booted by Ventoy without being a full portable installation.
+// Move only explicit ISO selections; never delete source files or change partition sizes.
+fn move_portable_isos(parts:&mut [Partition])->usize{
+ let libraries:Vec<usize>=parts.iter().enumerate().filter(|(_,p)|p.purpose==Purpose::IsoLibrary).map(|(i,_)|i).collect();
+ if libraries.len()!=1{return 0;}
+ let target=libraries[0];let mut moved=Vec::new();
+ for p in parts.iter_mut().filter(|p|p.purpose==Purpose::PortablePc){
+   p.images.retain(|path|{if path.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("iso")){moved.push(path.clone());false}else{true}});
+ }
+ let count=moved.len();
+ for path in moved{if !parts[target].images.contains(&path){parts[target].images.push(path);}}
+ count
+}
 impl App {
  fn start_scan(&mut self){
  if self.scan_job.is_some(){return;}
@@ -52,7 +65,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ctx.set_visuals(visuals);
  let mut style=(*ctx.style()).clone(); style.spacing.item_spacing=egui::vec2(10.0,10.0); style.spacing.button_padding=egui::vec2(12.0,8.0); style.spacing.interact_size.y=32.0; ctx.set_style(style);
  egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
- let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  1.0 PREVIEW 2 / WD TEST").color(accent).monospace());
+ let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new("D R I V E   S T U D I O  /  1.0 PREVIEW 3 / WD TEST").color(accent).monospace());
  ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} if ui.button("Downloads / updates").clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab("https://github.com/slothonpluto/SlothBoot/releases"));} });
  surface().show(ui,|ui|{
  ui.set_min_width(ui.available_width());
@@ -71,7 +84,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  if let Err(e)=&sizes {ui.colored_label(Color32::LIGHT_RED,e);}
  match self.tab {
  0=>{ui.heading("Partition layout"); if self.profile.partitions.is_empty()&&ui.button("Load WD starter layout").clicked(){self.profile.partitions=vec![Partition{name:"ISO Library".into(),purpose:Purpose::IsoLibrary,gib:200,remaining:false,filesystem:"exFAT".into(),images:vec![]},Partition{name:"Portable PC".into(),purpose:Purpose::PortablePc,gib:256,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"My Files".into(),purpose:Purpose::Storage,gib:1,remaining:true,filesystem:"exFAT".into(),images:vec![]}];} if self.profile.partitions.is_empty(){ui.label("Start by adding a partition. You can choose its purpose, size and name.");} if ui.add(egui::Button::new(RichText::new("+  ADD VOLUME").color(accent))).clicked(){self.profile.partitions.push(Partition::default());}let mut action=None;let len=self.profile.partitions.len();for (i,p) in self.profile.partitions.iter_mut().enumerate(){ui.push_id(i,|ui|{surface().show(ui,|ui|{ui.horizontal(|ui|{ui.text_edit_singleline(&mut p.name);if ui.add_enabled(i>0,egui::Button::new("↑")).clicked(){action=Some((i,1));}if ui.add_enabled(i+1<len,egui::Button::new("↓")).clicked(){action=Some((i,2));}if ui.button("Remove").clicked(){action=Some((i,0));}});egui::ComboBox::from_id_salt("purpose").selected_text(p.purpose.label()).show_ui(ui,|ui|{for t in Purpose::ALL{ui.selectable_value(&mut p.purpose,t,t.label());}});ui.horizontal(|ui|{ui.checkbox(&mut p.remaining,"Use remaining space");ui.add_enabled(!p.remaining,egui::DragValue::new(&mut p.gib).range(1..=100000).suffix(" GiB"));});if matches!(p.purpose,Purpose::Storage|Purpose::Custom){egui::ComboBox::from_id_salt("fs").selected_text(&p.filesystem).show_ui(ui,|ui|{for f in ["exFAT","NTFS","FAT32","ext4","Unformatted"]{ui.selectable_value(&mut p.filesystem,f.into(),f);}});}else{ui.label(match p.purpose{Purpose::IsoLibrary=>"exFAT — optional Ventoy ISO boot or data archive",Purpose::PortablePc=>"Unformatted — reserved space, no OS",_=>"Deployment not yet supported"});}});});}if let Some((i,a))=action{match a{0=>{self.profile.partitions.remove(i);},1=>self.profile.partitions.swap(i,i-1),_=>self.profile.partitions.swap(i,i+1)}}},
- 1=>{if !self.profile.partitions.iter().any(|p|!matches!(p.purpose,Purpose::Storage|Purpose::Custom)){ui.label("No image-based partitions yet. Add a Portable PC or ISO Library in Layout first.");if ui.button("Go to Layout").clicked(){self.tab=0;}}for (i,p) in self.profile.partitions.iter_mut().enumerate(){if matches!(p.purpose,Purpose::Storage|Purpose::Custom){continue}ui.push_id(i,|ui|{ui.heading(&p.name);ui.label(match p.purpose{Purpose::IsoLibrary=>"ISO files for optional Ventoy boot. Keep source files on C: (no junctions/cloud placeholders).",Purpose::PortablePc=>"OS deployment pending; leave empty for partition preparation.",_=>"Image assignment preview; deployment not supported."});if ui.button("Browse local images").clicked(){if let Some(paths)=rfd::FileDialog::new().add_filter("Images",if p.purpose==Purpose::IsoLibrary{&["iso"][..]}else{&["iso","img","xz","zip","wim"][..]}).pick_files(){p.images.extend(paths);}}let mut remove=None;for (j,path) in p.images.iter().enumerate(){ui.horizontal(|ui|{ui.label(path.display().to_string());if ui.button("Remove").clicked(){remove=Some(j);}});}if let Some(j)=remove{p.images.remove(j);}});}},
+ 1=>{if !self.profile.partitions.iter().any(|p|!matches!(p.purpose,Purpose::Storage|Purpose::Custom)){ui.label("No image-based partitions yet. Add a Portable PC or ISO Library in Layout first.");if ui.button("Go to Layout").clicked(){self.tab=0;}}for (i,p) in self.profile.partitions.iter_mut().enumerate(){if matches!(p.purpose,Purpose::Storage|Purpose::Custom){continue}ui.push_id(i,|ui|{ui.heading(&p.name);ui.label(match p.purpose{Purpose::IsoLibrary=>"ISO files for optional Ventoy boot. Keep source files on C: (no junctions/cloud placeholders).",Purpose::PortablePc=>"Full installation not available. Add ISO files to ISO Library instead; this partition is reserved space.",_=>"Image assignment preview; deployment not supported."});if ui.add_enabled(p.purpose==Purpose::IsoLibrary,egui::Button::new("Browse local images")).clicked(){if let Some(paths)=rfd::FileDialog::new().add_filter("Images",if p.purpose==Purpose::IsoLibrary{&["iso"][..]}else{&["iso","img","xz","zip","wim"][..]}).pick_files(){p.images.extend(paths);}}let mut remove=None;for (j,path) in p.images.iter().enumerate(){ui.horizontal(|ui|{ui.label(path.display().to_string());if ui.button("Remove").clicked(){remove=Some(j);}});}if let Some(j)=remove{p.images.remove(j);}});}},
  2=>{
  ui.heading(RichText::new("BOOT DASHBOARD / DESIGN PREVIEW").color(accent));
  let entries:Vec<_>=self.profile.partitions.iter().filter(|p|!matches!(p.purpose,Purpose::Storage|Purpose::Custom)).collect();
@@ -125,7 +138,16 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  if self.erase_wd{ui.colored_label(Color32::LIGHT_RED,"ALL partitions and files on the selected WD drive will be lost. Disconnect other USB disks. Run SlothBoot from the Windows system drive.");}
  ui.label("Click Build and confirm the displayed drive and layout. No typing required.");
  let plan=match &sizes{Ok(s)=>storage::make_plan(d,&self.profile.partitions,s,&phrase,self.erase_wd,self.ventoy),Err(e)=>Err(e.clone())};
- if let Err(e)=&plan{ui.label(e);}
+ if let Err(e)=&plan{ui.colored_label(Color32::LIGHT_RED,e);}
+ let has_portable_images=self.profile.partitions.iter().any(|p|p.purpose==Purpose::PortablePc&&!p.images.is_empty());
+ let can_move=self.profile.partitions.iter().filter(|p|p.purpose==Purpose::IsoLibrary).count()==1&&self.profile.partitions.iter().any(|p|p.purpose==Purpose::PortablePc&&p.images.iter().any(|path|path.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("iso"))));
+ if has_portable_images{
+ ui.label("To boot an ISO with Ventoy, move its assignment into ISO Library. The Portable PC partition stays reserved, without an installed OS.");
+ if ui.add_enabled(can_move&&self.storage_job.is_none(),egui::Button::new("MOVE PORTABLE ISOs TO ISO LIBRARY")).clicked(){
+ let n=move_portable_isos(&mut self.profile.partitions);self.status=format!("Moved {n} ISO assignment(s). Source files unchanged. Review again before building.");ui.ctx().request_repaint();
+ }
+ if ui.button("Manage image assignments").clicked(){self.tab=1;}
+ }
  if ui.add_enabled(plan.is_ok()&&self.storage_job.is_none()&&self.image_job.is_none()&&self.scan_job.is_none(),egui::Button::new(if self.ventoy{"BUILD MULTIBOOT DRIVE (TEST)"}else if self.erase_wd{"ERASE WD AND BUILD STORAGE"}else{"CREATE STORAGE PARTITIONS"})).clicked(){
  if let Ok(plan)=plan{
  let result=rfd::MessageDialog::new().set_title("Confirm SlothBoot drive build").set_level(rfd::MessageLevel::Warning).set_description(&plan.summary()).set_buttons(rfd::MessageButtons::YesNo).show();
@@ -137,3 +159,5 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  }
  ui.separator();ui.horizontal(|ui|{if ui.button("Save profile").clicked(){if let Some(p)=rfd::FileDialog::new().set_file_name("slothboot.json").save_file(){self.status=match serde_json::to_vec_pretty(&self.profile).map_err(|e|e.to_string()).and_then(|b|std::fs::write(p,b).map_err(|e|e.to_string())){Ok(())=>"Profile saved".into(),Err(e)=>e};}}if ui.button("Load profile").clicked(){if let Some(p)=rfd::FileDialog::new().add_filter("Profile",&["json"]).pick_file(){match std::fs::read(p).map_err(|e|e.to_string()).and_then(|b|serde_json::from_slice::<Profile>(&b).map_err(|e|e.to_string())){Ok(p)=>{self.profile=p;self.status="Profile loaded".into()},Err(e)=>self.status=e}}}});ui.label(&self.status);
  }); }); }}
+
+#[cfg(test)] mod tests {use super::*; #[test] fn move_iso_preserves_non_iso_and_size(){let mut p=vec![Partition{purpose:Purpose::IsoLibrary,..Default::default()},Partition{purpose:Purpose::PortablePc,gib:256,images:vec!["mint.ISO".into(),"disk.img".into()],..Default::default()}];assert_eq!(move_portable_isos(&mut p),1);assert_eq!(p[0].images.len(),1);assert_eq!(p[1].images.len(),1);assert_eq!(p[1].gib,256);}}
