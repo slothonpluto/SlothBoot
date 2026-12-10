@@ -1,4 +1,4 @@
-# SlothBoot Studio — 1.0 preview 7
+# SlothBoot Studio — 1.0 preview 8
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
 ## Download
@@ -8,11 +8,11 @@ Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for su
 - Green dot-matrix GUI, customizable accent, editable volume layout, profile import/export, and read-only Windows drive detection.
 - GPT test-image creation, FAT32 formatting, and internal readback.
 - Experimental physical storage creation (empty USB, or separately confirmed WD-only erase test). NTFS, exFAT, FAT32 up to 32 GiB, and unformatted reservation.
-- ISO archive copying and SHA-256 verification; optional Ventoy-based multiboot mode for the matching WD test device, using pinned upstream Ventoy 1.1.18 downloaded on demand. The CLI and archive checksum are documented upstream; integration has not been hardware-tested.
-- Boot menu is a desktop design preview; the actual optional multiboot mode uses the upstream Ventoy menu.
+- ISO archive copying and SHA-256 verification; optional Ventoy-based multiboot mode for a blank USB or a separately confirmed WD rebuild, using pinned upstream Ventoy 1.1.18 downloaded on demand. The CLI and archive checksum are documented upstream; integration has not been hardware-tested.
+- USB firmware boot opens a SlothBoot-themed menu powered by Ventoy. The Windows app previews the assigned ISO filenames.
 
 ## Hardware testing
-See [test checklist](docs/TESTING.md). Physical writes are experimental; the application does not erase a disk without a target-specific Yes/No confirmation and a separate WD erase toggle. No destructive operation runs during CI. No portable OS deployment, ARM deployment, actual custom graphical bootloader, controller runtime, or automatic in-app updates yet.
+See [test checklist](docs/TESTING.md). Physical writes are experimental; the application does not erase a disk without a target-specific Yes/No confirmation and a separate WD erase toggle. No destructive operation runs during CI. No persistent portable OS deployment, ARM deployment, or controller support. The custom theme runs on Ventoy; it is not a separate bootloader.
 
 ## Source layout
 - src/main.rs: application entrypoint
@@ -42,3 +42,14 @@ The WD preset now reserves 200 GiB for ISOs, 256 GiB each for Windows and Zorin,
 
 ## Preview 7: installer and startup updates
 Install once using Setup to the standard protected Program Files directory. If upgrading from the old per-user preview, uninstall the old copy and install the new setup manually; profiles saved separately remain untouched. Portable copies still check for updates but cannot self-install. Setup never forcibly closes a running disk tool. Normal launches check releases before enabling disk operations. When the app has a pinned trusted publisher certificate, the updater can download a newer installer, verify SHA-256 and Authenticode, wait for the app to exit, acquire its exclusive installation lock, run setup silently, verify the new executable, and restart. Failed updates attempt to restore the previous application binary and skip one check on relaunch; this is not a full system/installer rollback. Unsigned releases cannot be auto-installed. Hardware validation and actual signed-update end-to-end validation are outstanding.
+
+## Preview 8: USB boot menu (hardware test required)
+
+The Windows app now builds a branded SlothBoot menu with the Ventoy boot engine. A normal storage build does not install it. The menu lists supported boot images on the USB's `ISO` folder, with no automatic boot timeout. Windows setup, Linux live and recovery images are booted as images, not deployed as persistent desktop operating systems.
+
+1. Leave your existing WD drive unplugged for the first test. Plug in a disposable **blank USB with no partitions**, ideally 16 GiB or larger.
+2. Select that USB in SlothBoot, load **Load blank USB boot layout**, then add a trusted local ISO under **Images**. Use a source on your Windows system drive.
+3. In **Review**, select **Install SlothBoot USB menu** and **Build Bootable USB (Test)**. Review the drive identity before confirming. Do not enable WD erase mode for this test.
+4. Once the build reports verified menu files, use your PC's one-time UEFI boot picker to select the USB. Select an ISO with the arrow keys, press Enter, and verify it reaches its setup, live or recovery screen. Do not proceed with an OS install during this test.
+
+An existing data-only WD layout is not converted in place. To rebuild it with Ventoy under SlothBoot, first back up its files: the separate WD erase mode is destructive. The Windows, Zorin and Raspberry Pi placeholders are not boot targets. Secure Boot support depends on firmware configuration; consult [Ventoy's Secure Boot guide](https://www.ventoy.net/en/doc_secure.html) if the USB is rejected. Do not skip mandatory checks or disable Secure Boot just to get through a test.

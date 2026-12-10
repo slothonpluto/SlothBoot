@@ -1,7 +1,7 @@
 [Setup]
 AppId=SlothBootStudio
 AppName=SlothBoot Studio
-AppVersion=1.0.0-preview.7
+AppVersion=1.0.0-preview.8
 AppPublisher=SlothBoot
 DefaultDirName={autopf}\SlothBoot
 UsePreviousAppDir=no

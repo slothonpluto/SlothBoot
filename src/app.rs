@@ -79,7 +79,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  let mut style=(*ctx.style()).clone(); style.spacing.item_spacing=egui::vec2(10.0,10.0); style.spacing.button_padding=egui::vec2(12.0,8.0); style.spacing.interact_size.y=32.0; ctx.set_style(style);
  egui::CentralPanel::default().show(ctx,|ui|{egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui|{
  let pitch=(ui.available_width()/54.0).min(6.0).max(2.0);dot_text(ui,"SLOTHBOOT",pitch,accent); ui.label(RichText::new(format!("DRIVE STUDIO / {} / BUILD {}",env!("CARGO_PKG_VERSION"),updater::installed_build())).color(accent).monospace());
- ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot preview","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} if ui.add_enabled(self.storage_job.is_none()&&self.image_job.is_none(),egui::Button::new("Downloads / updates")).clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab(updater::RELEASES));} });
+ ui.separator();ui.horizontal_wrapped(|ui|{for (i,t) in ["01  Layout","02  Images","03  Boot menu","04  Review"].iter().enumerate(){ui.selectable_value(&mut self.tab,i,*t);} if ui.add_enabled(self.storage_job.is_none()&&self.image_job.is_none(),egui::Button::new("Downloads / updates")).clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab(updater::RELEASES));} });
  ui.horizontal_wrapped(|ui|{
  ui.label(&self.update_status);
  if ui.add_enabled(self.update_job.is_none(),egui::Button::new("Check again")).clicked(){self.check_updates();}
@@ -101,33 +101,34 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  for j in 0..segments {let pos=(j as f32+0.5)/segments as f32*self.capacity as f32;let mut end=2.0;let mut shade=if pos<end {0.95} else {0.12};if let Ok(s)=&sizes {for (i,n) in s.iter().enumerate(){let start=end;end+=*n as f32;if pos>=start&&pos<end{shade=[0.9,0.65,0.4][i%3];break}}}ui.painter().rect_filled(egui::Rect::from_min_size(egui::pos2(r.left()+j as f32*w,r.top()),egui::vec2((w-2.0).max(0.0),24.0)),2.0,accent.gamma_multiply(shade));}
  if let Err(e)=&sizes {ui.colored_label(Color32::LIGHT_RED,e);}
  match self.tab {
- 0=>{ui.heading("Partition layout"); if self.profile.partitions.is_empty()&&ui.button("Load complete WD test layout").clicked(){self.profile.partitions=vec![Partition{name:"ISO Library".into(),purpose:Purpose::IsoLibrary,gib:200,remaining:false,filesystem:"exFAT".into(),images:vec![]},Partition{name:"Windows 11".into(),purpose:Purpose::PortablePc,gib:256,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"Zorin OS".into(),purpose:Purpose::PortablePc,gib:256,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"Pi OS".into(),purpose:Purpose::Custom,gib:64,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"My Files".into(),purpose:Purpose::Storage,gib:1,remaining:true,filesystem:"exFAT".into(),images:vec![]}];} if self.profile.partitions.is_empty(){ui.label("Start by adding a partition. You can choose its purpose, size and name.");} if ui.add(egui::Button::new(RichText::new("+  ADD VOLUME").color(accent))).clicked(){self.profile.partitions.push(Partition::default());}let mut action=None;let len=self.profile.partitions.len();for (i,p) in self.profile.partitions.iter_mut().enumerate(){ui.push_id(i,|ui|{surface().show(ui,|ui|{ui.horizontal(|ui|{ui.text_edit_singleline(&mut p.name);if ui.add_enabled(i>0,egui::Button::new("↑")).clicked(){action=Some((i,1));}if ui.add_enabled(i+1<len,egui::Button::new("↓")).clicked(){action=Some((i,2));}if ui.button("Remove").clicked(){action=Some((i,0));}});egui::ComboBox::from_id_salt("purpose").selected_text(p.purpose.label()).show_ui(ui,|ui|{for t in Purpose::ALL{ui.selectable_value(&mut p.purpose,t,t.label());}});ui.horizontal(|ui|{ui.checkbox(&mut p.remaining,"Use remaining space");ui.add_enabled(!p.remaining,egui::DragValue::new(&mut p.gib).range(1..=100000).suffix(" GiB"));});if matches!(p.purpose,Purpose::Storage|Purpose::Custom){egui::ComboBox::from_id_salt("fs").selected_text(&p.filesystem).show_ui(ui,|ui|{for f in ["exFAT","NTFS","FAT32","Unformatted"]{ui.selectable_value(&mut p.filesystem,f.into(),f);}});}else{ui.label(match p.purpose{Purpose::IsoLibrary=>"exFAT — optional Ventoy ISO boot or data archive",Purpose::PortablePc=>"Unformatted — reserved space, no OS",_=>"Deployment not yet supported"});}});});}if let Some((i,a))=action{match a{0=>{self.profile.partitions.remove(i);},1=>self.profile.partitions.swap(i,i-1),_=>self.profile.partitions.swap(i,i+1)}}},
+ 0=>{ui.heading("Partition layout"); if self.profile.partitions.is_empty() && ui.button("Load blank USB boot layout").clicked(){
+    self.profile.partitions.push(Partition{name:"ISO Library".into(),purpose:Purpose::IsoLibrary,gib:4,remaining:true,filesystem:"exFAT".into(),images:vec![]});
+ } if self.profile.partitions.is_empty()&&ui.button("Load complete WD test layout").clicked(){self.profile.partitions=vec![Partition{name:"ISO Library".into(),purpose:Purpose::IsoLibrary,gib:200,remaining:false,filesystem:"exFAT".into(),images:vec![]},Partition{name:"Windows 11".into(),purpose:Purpose::PortablePc,gib:256,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"Zorin OS".into(),purpose:Purpose::PortablePc,gib:256,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"Pi OS".into(),purpose:Purpose::Custom,gib:64,remaining:false,filesystem:"Unformatted".into(),images:vec![]},Partition{name:"My Files".into(),purpose:Purpose::Storage,gib:1,remaining:true,filesystem:"exFAT".into(),images:vec![]}];} if self.profile.partitions.is_empty(){ui.label("Start by adding a partition. You can choose its purpose, size and name.");} if ui.add(egui::Button::new(RichText::new("+  ADD VOLUME").color(accent))).clicked(){self.profile.partitions.push(Partition::default());}let mut action=None;let len=self.profile.partitions.len();for (i,p) in self.profile.partitions.iter_mut().enumerate(){ui.push_id(i,|ui|{surface().show(ui,|ui|{ui.horizontal(|ui|{ui.text_edit_singleline(&mut p.name);if ui.add_enabled(i>0,egui::Button::new("↑")).clicked(){action=Some((i,1));}if ui.add_enabled(i+1<len,egui::Button::new("↓")).clicked(){action=Some((i,2));}if ui.button("Remove").clicked(){action=Some((i,0));}});egui::ComboBox::from_id_salt("purpose").selected_text(p.purpose.label()).show_ui(ui,|ui|{for t in Purpose::ALL{ui.selectable_value(&mut p.purpose,t,t.label());}});ui.horizontal(|ui|{ui.checkbox(&mut p.remaining,"Use remaining space");ui.add_enabled(!p.remaining,egui::DragValue::new(&mut p.gib).range(1..=100000).suffix(" GiB"));});if matches!(p.purpose,Purpose::Storage|Purpose::Custom){egui::ComboBox::from_id_salt("fs").selected_text(&p.filesystem).show_ui(ui,|ui|{for f in ["exFAT","NTFS","FAT32","Unformatted"]{ui.selectable_value(&mut p.filesystem,f.into(),f);}});}else{ui.label(match p.purpose{Purpose::IsoLibrary=>"exFAT — optional Ventoy ISO boot or data archive",Purpose::PortablePc=>"Unformatted — reserved space, no OS",_=>"Deployment not yet supported"});}});});}if let Some((i,a))=action{match a{0=>{self.profile.partitions.remove(i);},1=>self.profile.partitions.swap(i,i-1),_=>self.profile.partitions.swap(i,i+1)}}},
  1=>{if !self.profile.partitions.iter().any(|p|!matches!(p.purpose,Purpose::Storage|Purpose::Custom)){ui.label("No image-based partitions yet. Add a Portable PC or ISO Library in Layout first.");if ui.button("Go to Layout").clicked(){self.tab=0;}}for (i,p) in self.profile.partitions.iter_mut().enumerate(){if matches!(p.purpose,Purpose::Storage|Purpose::Custom){continue}ui.push_id(i,|ui|{ui.heading(&p.name);ui.label(match p.purpose{Purpose::IsoLibrary=>"ISO files for optional Ventoy boot. Keep source files on C: (no junctions/cloud placeholders).",Purpose::PortablePc=>"Full installation not available. Add ISO files to ISO Library instead; this partition is reserved space.",_=>"Image assignment preview; deployment not supported."});if ui.add_enabled(p.purpose==Purpose::IsoLibrary,egui::Button::new("Browse local images")).clicked(){if let Some(paths)=rfd::FileDialog::new().add_filter("Images",if p.purpose==Purpose::IsoLibrary{&["iso"][..]}else{&["iso","img","xz","zip","wim"][..]}).pick_files(){p.images.extend(paths);}}let mut remove=None;for (j,path) in p.images.iter().enumerate(){ui.horizontal(|ui|{ui.label(path.display().to_string());if ui.button("Remove").clicked(){remove=Some(j);}});}if let Some(j)=remove{p.images.remove(j);}});}},
  2=>{
- ui.heading(RichText::new("BOOT DASHBOARD / DESIGN PREVIEW").color(accent));
- let entries:Vec<_>=self.profile.partitions.iter().filter(|p|!matches!(p.purpose,Purpose::Storage|Purpose::Custom)).collect();
- if entries.is_empty(){ui.label("Add an OS or ISO library to preview the menu.");}else{
- self.boot_selected=self.boot_selected.min(entries.len()-1);
- if ui.input(|i|i.key_pressed(egui::Key::ArrowDown)){self.boot_selected=(self.boot_selected+1)%entries.len();}
- if ui.input(|i|i.key_pressed(egui::Key::ArrowUp)){self.boot_selected=(self.boot_selected+entries.len()-1)%entries.len();}
- ui.columns(2,|cols|{
- for (i,p) in entries.iter().enumerate(){
- let selected=i==self.boot_selected;
- let width=cols[0].available_width();
- let response=cols[0].add_sized([width,56.0],egui::Button::new(RichText::new(format!("{}   {}",if selected{"▶"}else{" "},p.name)).size(19.0).color(if selected{accent}else{Color32::LIGHT_GRAY})).fill(if selected{accent.gamma_multiply(0.20)}else{Color32::from_rgb(20,24,21)}));
- if response.clicked(){self.boot_selected=i;}
+ ui.heading(RichText::new("USB BOOT MENU").color(accent));
+ ui.label("Choose the USB in your PC's firmware boot picker after the drive is built. Use the arrow keys and Enter to boot a listed image.");
+ let mut entries: Vec<_> = self.profile.partitions.iter().filter(|p|p.purpose==Purpose::IsoLibrary)
+     .flat_map(|p|p.images.iter()).filter_map(|path|path.file_name())
+     .map(|name|name.to_string_lossy().into_owned()).collect();
+ entries.sort_by_key(|name|name.to_lowercase());
+ if entries.is_empty() {
+   ui.label("No ISO files assigned. Add Windows setup, Zorin live or a recovery ISO in Images.");
+   if ui.button("Manage images").clicked(){self.tab=1;}
+ } else {
+   self.boot_selected=self.boot_selected.min(entries.len()-1);
+   if ui.input(|i|i.key_pressed(egui::Key::ArrowDown)){self.boot_selected=(self.boot_selected+1)%entries.len();}
+   if ui.input(|i|i.key_pressed(egui::Key::ArrowUp)){self.boot_selected=(self.boot_selected+entries.len()-1)%entries.len();}
+   surface().show(ui,|ui| {
+     for (i,name) in entries.iter().enumerate(){
+       if ui.selectable_label(i==self.boot_selected,name).clicked(){self.boot_selected=i;}
+     }
+   });
  }
- surface().show(&mut cols[1],|ui|{
- let p=entries[self.boot_selected];ui.heading(RichText::new(&p.name).color(accent));ui.label(p.purpose.label());ui.label(format!("Filesystem: {}",p.filesystem));ui.label(format!("Source images: {}",p.images.len()));ui.label("Preview — boot not installed");
- for img in &p.images{ui.label(img.file_name().unwrap_or_default().to_string_lossy());}
- ui.add_enabled(false,egui::Button::new("BOOT"));
- });
- });
- }
- ui.label("↑ ↓ Navigate   •   Mouse: select   •   Controller support planned");
- ui.label("No operating system can be launched from this desktop preview.");
+ ui.label("This list previews the selected files, not their boot compatibility. Empty Windows, Zorin and Pi storage slots are not boot entries.");
+ if ui.button("Review USB build").clicked(){self.tab=3;}
  },
- _=>{match &sizes{Ok(s)=>{for (p,n) in self.profile.partitions.iter().zip(s){ui.label(format!("{} | {} | {} GiB",p.name,p.purpose.label(),n));}},Err(e)=>{ui.colored_label(Color32::LIGHT_RED,e);}}ui.label("WD preview: storage and ISO archives, optional Ventoy boot engine, and unformatted Portable PC reservation.");
+ _=>{match &sizes{Ok(s)=>{for (p,n) in self.profile.partitions.iter().zip(s){ui.label(format!("{} | {} | {} GiB",p.name,p.purpose.label(),n));}},Err(e)=>{ui.colored_label(Color32::LIGHT_RED,e);}}ui.label("Build storage only, or build a USB with the SlothBoot ISO menu.");
  ui.separator();ui.heading("Create a disposable test disk image");
  ui.label("Choose Simulated drive, 3–32 GiB. Storage/custom volumes only, FAT32 or Unformatted. The new .img file may occupy its full capacity on your computer. The 2 GiB allowance remains unallocated; no bootloader is installed.");
  let can_create=self.selected.is_none()&&(3..=32).contains(&self.capacity)&&sizes.is_ok()&&self.image_job.is_none()&&self.storage_job.is_none()&&self.profile.partitions.iter().all(|p|matches!(p.purpose,Purpose::Storage|Purpose::Custom)&&matches!(p.filesystem.as_str(),"FAT32"|"Unformatted")&&p.images.is_empty()&&p.name.encode_utf16().count()<=36);
@@ -143,15 +144,14 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  if self.image_job.is_some(){ui.spinner();}
  ui.separator();
  ui.heading("Build physical storage (experimental)");
- ui.label("Run as administrator. Select WD erase mode to rebuild the approved drive. Portable PC placeholders must have no assigned source images. ISO library uses local ISO files from the Windows system volume. Ventoy is an optional unverified boot engine; no full OS installation.");
+ ui.label("For a boot test, use a blank USB and add an ISO from your Windows system volume. The separate WD erase option rebuilds the existing drive. Neither option installs a portable desktop.");
  if let Some(d)=self.selected.and_then(|i|self.disks.get(i)){
  ui.label(format!("Target: Disk {} — {} — {} GiB",d.number,d.friendly_name,d.size>>30));
  let wd=d.friendly_name.trim()=="WD Game Drive"&&d.size==2_000_365_289_472&&d.bus_type.eq_ignore_ascii_case("USB")&&!d.is_boot&&!d.is_system;
- if !wd{self.erase_wd=false;self.ventoy=false;}
+ if !wd{self.erase_wd=false;}
  ui.add_enabled(wd&&self.storage_job.is_none(),egui::Checkbox::new(&mut self.erase_wd,"ERASE AND REBUILD WD GAME DRIVE (test mode)"));
- if !self.erase_wd{self.ventoy=false;}
- ui.add_enabled(self.erase_wd&&self.storage_job.is_none(),egui::Checkbox::new(&mut self.ventoy,"Install Ventoy multiboot engine (experimental, internet required)"));
- if self.ventoy{ui.label("Requires one ISO Library as first partition; uses upstream Ventoy menu, not the custom SlothBoot dashboard. Library size is approximate.");}
+ ui.add_enabled(self.storage_job.is_none(),egui::Checkbox::new(&mut self.ventoy,"Install SlothBoot USB menu (Ventoy; internet required)"));
+ if self.ventoy{ui.label("Requires the ISO Library first with at least one ISO. Existing partitions on a USB are refused unless you explicitly enable WD erase mode.");}
  let phrase=if self.erase_wd{format!("ERASE WD GAME DRIVE {}",d.number)}else{format!("CREATE DISK {}",d.number)};
  if self.erase_wd{ui.colored_label(Color32::LIGHT_RED,"ALL partitions and files on the selected WD drive will be lost. Disconnect other USB disks. Run SlothBoot from the Windows system drive.");}
  ui.label("Click Build and confirm the displayed drive and layout. No typing required.");
@@ -166,7 +166,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  }
  if ui.button("Manage image assignments").clicked(){self.tab=1;}
  }
- if ui.add_enabled(plan.is_ok()&&self.storage_job.is_none()&&self.image_job.is_none()&&self.scan_job.is_none(),egui::Button::new(if self.ventoy{"BUILD MULTIBOOT DRIVE (TEST)"}else if self.erase_wd{"ERASE WD AND BUILD STORAGE"}else{"CREATE STORAGE PARTITIONS"})).clicked(){
+ if ui.add_enabled(plan.is_ok()&&self.storage_job.is_none()&&self.image_job.is_none()&&self.scan_job.is_none(),egui::Button::new(if self.ventoy{"BUILD BOOTABLE USB (TEST)"}else if self.erase_wd{"ERASE WD AND BUILD STORAGE"}else{"CREATE STORAGE PARTITIONS"})).clicked(){
  if let Ok(plan)=plan{
  let result=rfd::MessageDialog::new().set_title("Confirm SlothBoot drive build").set_level(rfd::MessageLevel::Warning).set_description(&plan.summary()).set_buttons(rfd::MessageButtons::YesNo).show();
  if result==rfd::MessageDialogResult::Yes{let(tx,rx)=std::sync::mpsc::channel();self.storage_job=Some(rx);self.status="Checking target and creating storage volumes... Do not unplug the disk.".into();std::thread::spawn(move||{let _=tx.send(storage::execute(plan));});}else{self.status="Build cancelled. Nothing written.".into();}
