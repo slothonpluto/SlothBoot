@@ -1,8 +1,8 @@
-# SlothBoot Studio — 1.0 preview 6
+# SlothBoot Studio — 1.0 preview 7
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
 ## Download
-Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. The repository is public. Binaries are unsigned. SlothBoot checks for updates on startup; installation remains user-initiated.
+Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. The repository is public. Unsigned builds require manual installation. SlothBoot checks for updates on every normal startup; unattended installation is available only for releases signed by the configured trusted publisher.
 
 ## What works in source
 - Green dot-matrix GUI, customizable accent, editable volume layout, profile import/export, and read-only Windows drive detection.
@@ -39,3 +39,6 @@ SlothBoot automatically checks published public GitHub preview releases on launc
 
 ## Preview 6: complete WD layout and storage readback
 The WD preset now reserves 200 GiB for ISOs, 256 GiB each for Windows and Zorin, 64 GiB for Pi OS, and the remaining allocatable space for exFAT files. Windows, Zorin and Pi partitions are unformatted reservations only. The Windows backend now checks required Storage cmdlet parameters before writing, waits for partition metadata without repeating destructive operations, and verifies every requested partition at the end. Hardware and boot validation still required. No portable OS or ARM deployment in this preview.
+
+## Preview 7: installer and startup updates
+Install once using Setup to the standard protected Program Files directory. If upgrading from the old per-user preview, uninstall the old copy and install the new setup manually; profiles saved separately remain untouched. Portable copies still check for updates but cannot self-install. Setup never forcibly closes a running disk tool. Normal launches check releases before enabling disk operations. When the app has a pinned trusted publisher certificate, the updater can download a newer installer, verify SHA-256 and Authenticode, wait for the app to exit, acquire its exclusive installation lock, run setup silently, verify the new executable, and restart. Failed updates attempt to restore the previous application binary and skip one check on relaunch; this is not a full system/installer rollback. Unsigned releases cannot be auto-installed. Hardware validation and actual signed-update end-to-end validation are outstanding.
