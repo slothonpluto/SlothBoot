@@ -1,4 +1,4 @@
-//! Read-only public GitHub release check; no credentials or executable launch.
+//! Public GitHub release discovery and opt-in signed installer handoff.
 use serde::Deserialize;
 pub(crate) const RELEASES:&str="https://github.com/slothonpluto/SlothBoot/releases";
 const API:&str="https://api.github.com/repos/slothonpluto/SlothBoot/releases?per_page=30";
@@ -35,6 +35,41 @@ pub(crate) fn check()->Result<Option<Update>,String>{
  if !output.status.success(){return Err("Release check unavailable (offline, rate limited, or repository still private).".into())}
  let releases:Vec<Release>=serde_json::from_slice(&output.stdout).map_err(|_|"GitHub release metadata could not be read.".to_string())?;
  Ok(select(releases,installed_build()))
+}
+fn signer_pin()->Option<&'static str>{
+ let pin=option_env!("SLOTHBOOT_SIGNER_SHA256")?;
+ if pin.len()==64&&pin.bytes().all(|b|b.is_ascii_hexdigit()){Some(pin)}else{None}
+}
+pub(crate) fn installed_dir()->Option<std::path::PathBuf>{
+ let exe=std::env::current_exe().ok()?;
+ let dir=std::path::PathBuf::from(std::env::var_os("ProgramFiles")?).join("SlothBoot");
+ if exe==dir.join("SlothBoot.exe"){Some(dir)}else{None}
+}
+pub(crate) fn lock_installation()->Result<Option<std::fs::File>,String>{
+ let Some(dir)=installed_dir() else{return Ok(None)};
+ #[cfg(windows)] {
+  use std::os::windows::fs::OpenOptionsExt;
+  let f=std::fs::OpenOptions::new().read(true).write(true).create(true).share_mode(0).open(dir.join("SlothBoot.lock")).map_err(|e|format!("SlothBoot is already running or updating, or its installation is unavailable: {e}"))?;
+  Ok(Some(f))
+ }
+ #[cfg(not(windows))] {let _=dir;Ok(None)}
+}
+pub(crate) fn can_auto_install()->bool{cfg!(windows)&&installed_dir().is_some()&&signer_pin().is_some()}
+pub(crate) fn launch_install(update:&Update)->Result<(),String>{
+ let pin=signer_pin().ok_or("No trusted update signer configured.")?;
+ let dir=installed_dir().ok_or("Install SlothBoot into Program Files first.")?;
+ if update.build<=installed_build(){return Err("Refusing downgrade or same build.".into())}
+ let root=std::env::var_os("SystemRoot").ok_or("Windows directory unavailable")?;
+ let powershell=std::path::PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe");
+ let mut cmd=std::process::Command::new(powershell);
+ cmd.args(["-NoProfile","-NonInteractive","-Command",include_str!("install_update.ps1")])
+  .env("SLOTHBOOT_UPDATE_EXE",dir.join("SlothBoot.exe"))
+  .env("SLOTHBOOT_UPDATE_BUILD",update.build.to_string())
+  .env("SLOTHBOOT_UPDATE_PIN",pin)
+  .env("SLOTHBOOT_UPDATE_PARENT",std::process::id().to_string());
+ #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
+ cmd.spawn().map_err(|e|format!("Could not start update installer: {e}"))?;
+ Ok(())
 }
 #[cfg(test)] mod tests{
  use super::*;
