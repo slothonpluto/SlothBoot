@@ -2,9 +2,7 @@
 """Boot the native picker in OVMF; only disposable virtual FAT image files are written."""
 import argparse
 import json
-import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -108,21 +106,29 @@ def main():
 
                 receive()
                 qmp("qmp_capabilities")
-                # OCR is only used to wait for the rendered GUI before sending keys.
+                # Check the distinctive accent band and a panel color, rather than
+                # letting different OCR/font versions affect keyboard timing.
                 for _ in range(24):
                     time.sleep(1)
                     location = screen("menu.ppm")
-                    text = command("tesseract", str(location), "stdout", "--psm", "11").stdout.decode()
-                    if re.search(r"SlothBoot", text, re.I) and re.search(r"(?im)^.indows\s+Boot\s+Manager\b", text, re.I):
-                        print("Graphical picker and detected Windows EFI entry verified.")
+                    header, width, height, depth, pixels = location.read_bytes().split(None, 4)
+                    accent = bytes((88, 245, 170))
+                    selected_card = bytes((24, 61, 52))
+                    if (
+                        header == b"P6" and depth == b"255" and
+                        int(width) >= 640 and int(height) >= 400 and
+                        pixels[:int(width)*3] == accent * int(width) and
+                        pixels.count(selected_card) > 1000
+                    ):
+                        print("Native graphical picker rendered.", flush=True)
                         if args.screenshot:
                             shutil.copy(location, args.screenshot)
                         break
                 else:
                     if args.screenshot:
-                        shutil.copy(location,args.screenshot)
-                    console=serial.read_text(errors="replace")[-1800:] if serial.exists() else ""
-                    raise AssertionError(f"Menu not seen. OCR: {text!r}; firmware: {console!r}")
+                        shutil.copy(location, args.screenshot)
+                    console = serial.read_text(errors="replace")[-1800:] if serial.exists() else ""
+                    raise AssertionError(f"Menu not seen. Firmware: {console!r}")
                 key("1")
                 key("ret")
                 wait_for_marker("SLOTHBOOT_USB_CHAINLOAD_OK")

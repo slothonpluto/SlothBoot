@@ -24,7 +24,7 @@ jobs:
           rustup update stable
           rustup target add x86_64-unknown-uefi
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf dosfstools mtools tesseract-ocr
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf dosfstools mtools
       - name: Build native EFI binary and test applications
         run: |
           cargo +stable fmt --manifest-path native-uefi/Cargo.toml --check

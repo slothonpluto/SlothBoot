@@ -287,7 +287,6 @@ fn draw(
         h,
     };
     let (margin, wide) = (layout.margin, layout.wide);
-    let label_size = if w >= 800 { 2 } else { 1 };
     let title_size = if w >= 800 { 4 } else { 3 };
     s.rect(0, 0, w, 4, GREEN);
     s.rect(0, 4, w, 82, BAR);
@@ -350,6 +349,11 @@ fn draw(
             &format!("{}", ix + 1),
             if active { BG } else { MUTED },
         );
+        let label_size = if card_h >= 70 && item.label.len() <= (card_w - 62) / 16 {
+            2
+        } else {
+            1
+        };
         s.text(x + 50, y + 18, card_w - 62, label_size, &item.label, WHITE);
         s.text(x + 15, y + card_h - 20, card_w - 29, 1, &item.origin, MUTED);
     }
@@ -400,7 +404,7 @@ fn set_graphics_mode() {
         return;
     };
     let (w, h) = gop.current_mode_info().resolution();
-    if (800..=1920).contains(&w) && (500..=1200).contains(&h) {
+    if (1024..=1920).contains(&w) && (600..=1200).contains(&h) {
         return;
     }
     if let Some(mode) = gop

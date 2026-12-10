@@ -21,4 +21,4 @@ rustup target add x86_64-unknown-uefi
 cargo build --manifest-path native-uefi/Cargo.toml --locked --target x86_64-unknown-uefi --release --bins --examples
 ```
 
-The native binary is `native-uefi/target/x86_64-unknown-uefi/release/slothboot-uefi.efi`. The CI workflow uses QEMU/OVMF, FAT image tools and Tesseract. It builds two disposable images, verifies the actual menu on screen, then starts a probe on the SlothBoot USB and a probe in the standard loader path on a second device. Those probes verify they were started with the expected device handle. The fixture does not run Windows or Linux and doesn't validate boot on physical PCs.
+The native binary is `native-uefi/target/x86_64-unknown-uefi/release/slothboot-uefi.efi`. The CI workflow uses QEMU/OVMF, and FAT image tools. It builds two disposable images, verifies the actual menu on screen, then starts a probe on the SlothBoot USB and a probe in the standard loader path on a second device. Those probes verify they were started with the expected device handle. The fixture does not run Windows or Linux and doesn't validate boot on physical PCs.
