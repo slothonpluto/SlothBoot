@@ -1,0 +1,13 @@
+[package]
+name = "slothboot-uefi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+uefi = { version = "=0.41.0", features = ["alloc", "global_allocator", "panic_handler"] }
+font8x8 = { version = "=0.3.1", default-features = false }
+
+[profile.release]
+lto = "thin"
+strip = true
