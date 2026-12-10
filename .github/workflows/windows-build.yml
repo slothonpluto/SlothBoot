@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,6 +36,7 @@ jobs:
           New-Item -ItemType Directory -Force dist
           Copy-Item target/release/slothboot.exe dist/SlothBoot-Portable.exe
       - name: Sign portable executable when configured
+        if: github.event_name != 'pull_request'
         shell: powershell
         env:
           SLOTHBOOT_SIGNING_PFX: ${{ secrets.SLOTHBOOT_SIGNING_PFX }}
@@ -49,6 +52,7 @@ jobs:
           & $iscc SlothBoot.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign installer when configured
+        if: github.event_name != 'pull_request'
         shell: powershell
         env:
           SLOTHBOOT_SIGNING_PFX: ${{ secrets.SLOTHBOOT_SIGNING_PFX }}
@@ -61,7 +65,7 @@ jobs:
           path: dist/*.exe
           if-no-files-found: error
   release:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     needs: windows
     runs-on: ubuntu-latest
     permissions:

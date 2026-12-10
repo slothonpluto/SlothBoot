@@ -1,0 +1,46 @@
+desktop-color: "#0d1511"
+title-text: ""
+
++ label {
+  left = 8%
+  top = 8%
+  width = 84%
+  height = 28
+  text = "SLOTHBOOT / USB BOOT MENU"
+  color = "#56ff90"
+  align = "left"
+}
+
++ label {
+  left = 8%
+  top = 16%
+  width = 84%
+  height = 24
+  text = "Choose an image to boot"
+  color = "#d1e4d4"
+  align = "left"
+}
+
++ boot_menu {
+  left = 8%
+  top = 25%
+  width = 84%
+  height = 53%
+  item_height = 26
+  item_spacing = 4
+  item_color = "#d1e4d4"
+  selected_item_color = "#56ff90"
+  item_icon_space = 0
+  icon_width = 0
+  icon_height = 0
+}
+
++ label {
+  left = 8%
+  top = 80%
+  width = 84%
+  height = 24
+  text = "Arrow keys: select  |  Enter: boot  |  F5: tools"
+  color = "#9cac9e"
+  align = "left"
+}

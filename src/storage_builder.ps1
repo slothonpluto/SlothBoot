@@ -35,7 +35,11 @@ try {
     }
     $ventoyFirst = $null
     $ventoyWork = $null
-    if ($plan.Ventoy -eq $true -and ($plan.EraseWd -ne $true -or $vols[0].FileSystem -cne 'exFAT' -or [uint64]$vols[0].Bytes -lt 4GB)) { throw 'Ventoy requires WD erase mode and a first exFAT ISO volume of at least 4 GiB.' }
+    if ($plan.Ventoy -eq $true) {
+        if ($vols[0].IsoLibrary -ne $true -or $vols[0].FileSystem -cne 'exFAT' -or [uint64]$vols[0].Bytes -lt 4GB -or @($vols | Where-Object IsoLibrary -eq $true).Count -ne 1) { throw 'USB boot requires a single first exFAT ISO Library of at least 4 GiB.' }
+        $config = ConvertFrom-Json -InputObject $env:SLOTHBOOT_VENTOY_CONFIG
+        if ($config.theme.file -cne '/ventoy/slothboot/theme.txt' -or [string]::IsNullOrWhiteSpace($env:SLOTHBOOT_VENTOY_THEME)) { throw 'Embedded SlothBoot menu assets are unavailable.' }
+    }
     # Catch unavailable Storage-module parameters before any disk mutation.
     $stage = 'Validate Windows Storage commands'
     foreach ($entry in @(@{Name='New-Partition';Parameter='InputObject'}, @{Name='Format-Volume';Parameter='Partition'}, @{Name='Get-Volume';Parameter='Partition'})) {
@@ -55,7 +59,7 @@ try {
         $names = @{}
         $bytes = [uint64]0
         foreach ($source in @($v.Images | Where-Object { $_ })) {
-            if ($plan.EraseWd -ne $true -or $v.FileSystem -cne 'exFAT') { throw 'ISO archive requires WD test and exFAT.' }
+            if (($plan.EraseWd -ne $true -and $plan.Ventoy -ne $true) -or $v.IsoLibrary -ne $true -or $v.FileSystem -cne 'exFAT') { throw 'Images require an approved exFAT ISO Library.' }
             if ($source -notmatch '^[A-Za-z]:\\' -or $source.Substring(2).Contains(':')) { throw 'Use absolute local ISO paths.' }
             $item = Get-Item -LiteralPath $source -ErrorAction Stop
             if ($item.PSIsContainer -or $item.Extension -ine '.iso' -or $item.Length -le 0) { throw 'Only nonempty ISO files are supported for copying.' }
@@ -75,6 +79,7 @@ try {
         if ($records.Count -gt 0 -and $bytes + 64MB -gt [uint64]$v.Bytes) { throw 'ISO archive exceeds its allocated space.' }
         $archives[$index] = $records
     }
+    if ($plan.Ventoy -eq $true -and @($archives[0]).Count -lt 1) { throw 'Add at least one ISO to make a boot menu.' }
     $stage = 'Verify erase safety'
     if ($plan.EraseWd -eq $true) {
         if (([string]$d.FriendlyName).Trim() -cne 'WD Game Drive' -or [uint64]$d.Size -ne 2000365289472) { throw 'WD hardware gate failed.' }
@@ -89,48 +94,52 @@ try {
             $existing = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop)
             if ($existing.Count -ne $d.NumberOfPartitions -or @($existing | Where-Object { $_.IsBoot -ne $false -or $_.IsSystem -ne $false }).Count -gt 0) { throw 'Existing partition safety check failed.' }
         }
+    } elseif ($d.NumberOfPartitions -ne 0 -or $d.PartitionStyle -notin @('RAW','GPT')) {
+        throw 'This USB is not blank. Existing partitions are protected; only confirmed WD erase mode can rebuild a partitioned disk.'
+    }
+    $d = Get-VerifiedTarget
+    if ($plan.Ventoy -eq $true) {
+        if ([string]::IsNullOrWhiteSpace($env:SLOTHBOOT_APP_PATH) -or [IO.Path]::GetPathRoot($env:SLOTHBOOT_APP_PATH).TrimEnd('\') -ine $env:SystemDrive) { throw 'Run SlothBoot from the Windows system drive, not USB.' }
+        $stage = 'Download and verify Ventoy'
+        # Fetch the pinned official engine; do not redistribute it in SlothBoot packages.
+        $temp = [IO.Path]::GetTempPath()
+        $tempVolume = Get-Volume -FilePath $temp -ErrorAction Stop
+        if ($tempVolume.UniqueId -ne $systemVolume.UniqueId) { throw 'Temporary directory must be on Windows system volume.' }
+        $ventoyWork = Join-Path $temp ('SlothBoot-Ventoy-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $ventoyWork -ErrorAction Stop | Out-Null
+        $archive = Join-Path $ventoyWork 'ventoy.zip'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-windows.zip' -OutFile $archive -ErrorAction Stop
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '082c478e8c432e1ac653899fcf50e3a4077a2851bc6112b5ddd30545962164a9') { throw 'Ventoy download hash mismatch; no disk changes made.' }
+        Expand-Archive -LiteralPath $archive -DestinationPath $ventoyWork -ErrorAction Stop
+        $engine = @(Get-ChildItem -LiteralPath $ventoyWork -Filter Ventoy2Disk.exe -Recurse -File)
+        if ($engine.Count -ne 1) { throw 'Ventoy executable not found uniquely.' }
+        $engineDir = $engine[0].Directory.FullName
+        $done = Join-Path $engineDir 'cli_done.txt'
+        if (Test-Path -LiteralPath $done) { throw 'Unexpected existing Ventoy result.' }
+        $reserveMiB = [int64][Math]::Floor(([decimal]$d.Size - [decimal]$vols[0].Bytes - 64MB) / 1MB)
+        if ($reserveMiB -lt 1024 -or $reserveMiB -gt [int]::MaxValue) { throw 'Ventoy reserve size unsupported.' }
         $d = Get-VerifiedTarget
-        if ($plan.Ventoy -eq $true) {
-            $stage = 'Download and verify Ventoy'
-            # Fetch the pinned official engine; do not redistribute it in SlothBoot packages.
-            $temp = [IO.Path]::GetTempPath()
-            $tempVolume = Get-Volume -FilePath $temp -ErrorAction Stop
-            if ($tempVolume.UniqueId -ne $systemVolume.UniqueId) { throw 'Temporary directory must be on Windows system volume.' }
-            $ventoyWork = Join-Path $temp ('SlothBoot-Ventoy-' + [guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory -Path $ventoyWork -ErrorAction Stop | Out-Null
-            $archive = Join-Path $ventoyWork 'ventoy.zip'
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/ventoy/Ventoy/releases/download/v1.1.18/ventoy-1.1.18-windows.zip' -OutFile $archive -ErrorAction Stop
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine '082c478e8c432e1ac653899fcf50e3a4077a2851bc6112b5ddd30545962164a9') { throw 'Ventoy download hash mismatch; no disk changes made.' }
-            Expand-Archive -LiteralPath $archive -DestinationPath $ventoyWork -ErrorAction Stop
-            $engine = @(Get-ChildItem -LiteralPath $ventoyWork -Filter Ventoy2Disk.exe -Recurse -File)
-            if ($engine.Count -ne 1) { throw 'Ventoy executable not found uniquely.' }
-            $engineDir = $engine[0].Directory.FullName
-            $done = Join-Path $engineDir 'cli_done.txt'
-            if (Test-Path -LiteralPath $done) { throw 'Unexpected existing Ventoy result.' }
-            $reserveMiB = [int64][Math]::Floor(([decimal]$d.Size - [decimal]$vols[0].Bytes - 64MB) / 1MB)
-            if ($reserveMiB -lt 1024 -or $reserveMiB -gt [int]::MaxValue) { throw 'Ventoy reserve size unsupported.' }
-            $d = Get-VerifiedTarget
-            $cli = @('VTOYCLI','/I',('/PhyDrive:' + $d.Number),'/GPT','/FS:EXFAT',('/R:' + $reserveMiB))
-            $stage = 'Install Ventoy'
-            $proc = Start-Process -FilePath $engine[0].FullName -WorkingDirectory $engineDir -ArgumentList $cli -Wait -PassThru -ErrorAction Stop
-            if (-not (Test-Path -LiteralPath $done) -or (Get-Content -LiteralPath $done -Raw).Trim() -ne '0') { throw "Ventoy install failed or result missing. Logs: $engineDir" }
-            $stage = 'Verify Ventoy partition layout'
-            Update-HostStorageCache -ErrorAction Stop
-            $d = Get-VerifiedTarget
-            $vp = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset)
-            if ($d.PartitionStyle -ne 'GPT' -or $vp.Count -ne 2 -or $vp[1].Size -lt 31MB -or $vp[1].Size -gt 33MB -or [string]$vp[1].GptType -ine '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}') { throw 'Ventoy GPT layout differs from expected. Inspect before retrying.' }
-            $ventoyFirst = $vp[0]
-            if ($ventoyFirst.Size -lt [uint64]$vols[0].Bytes -or $ventoyFirst.Size -gt ([uint64]$vols[0].Bytes + 128MB)) { throw 'Ventoy library size differs from planned size.' }
-            $vv = Get-Volume -Partition $ventoyFirst -ErrorAction Stop
-            if ($vv.FileSystem -ine 'exFAT' -or $vv.FileSystemLabel -ine 'Ventoy' -or [string]$vv.DriveLetter -notmatch '^[A-Za-z]$') { throw 'Ventoy data partition verification failed.' }
-        } elseif ($d.PartitionStyle -ne 'RAW') {
-            $stage = 'Clear existing WD partitions'
-            Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop | Out-Null
-            $d = Get-VerifiedTarget
-            if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -ne 0) { throw 'Clear verification failed. Inspect target before retrying.' }
-        }
-    } elseif ($d.NumberOfPartitions -ne 0) { throw 'Existing partitions detected. Enable the separate WD erase test only for the approved disk.' }
+        if ($plan.EraseWd -ne $true -and ($null -eq $d.NumberOfPartitions -or $d.NumberOfPartitions -ne 0 -or $d.PartitionStyle -notin @('RAW','GPT'))) { throw 'Target is no longer blank; refusing to install.' }
+        $cli = @('VTOYCLI','/I',('/PhyDrive:' + $d.Number),'/GPT','/FS:EXFAT',('/R:' + $reserveMiB))
+        $stage = 'Install Ventoy'
+        $proc = Start-Process -FilePath $engine[0].FullName -WorkingDirectory $engineDir -ArgumentList $cli -Wait -PassThru -ErrorAction Stop
+        if (-not (Test-Path -LiteralPath $done) -or (Get-Content -LiteralPath $done -Raw).Trim() -ne '0') { throw "Ventoy install failed or result missing. Logs: $engineDir" }
+        $stage = 'Verify Ventoy partition layout'
+        Update-HostStorageCache -ErrorAction Stop
+        $d = Get-VerifiedTarget
+        $vp = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset)
+        if ($d.PartitionStyle -ne 'GPT' -or $vp.Count -ne 2 -or $vp[1].Size -lt 31MB -or $vp[1].Size -gt 33MB -or [string]$vp[1].GptType -ine '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}') { throw 'Ventoy GPT layout differs from expected. Inspect before retrying.' }
+        $ventoyFirst = $vp[0]
+        if ($ventoyFirst.Size -lt [uint64]$vols[0].Bytes -or $ventoyFirst.Size -gt ([uint64]$vols[0].Bytes + 128MB)) { throw 'Ventoy library size differs from planned size.' }
+        $vv = Get-Volume -Partition $ventoyFirst -ErrorAction Stop
+        if ($vv.FileSystem -ine 'exFAT' -or $vv.FileSystemLabel -ine 'Ventoy' -or [string]$vv.DriveLetter -notmatch '^[A-Za-z]$') { throw 'Ventoy data partition verification failed.' }
+    } elseif ($plan.EraseWd -eq $true -and $d.PartitionStyle -ne 'RAW') {
+        $stage = 'Clear existing WD partitions'
+        Clear-Disk -InputObject $d -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop | Out-Null
+        $d = Get-VerifiedTarget
+        if ($d.PartitionStyle -ne 'RAW' -or $d.NumberOfPartitions -ne 0) { throw 'Clear verification failed. Inspect target before retrying.' }
+    }
     if ($d.PartitionStyle -notin @('RAW','GPT')) { throw 'Only RAW or empty GPT disks are supported.' }
     $stage = 'Initialize GPT'
     if ($d.PartitionStyle -eq 'RAW') { Initialize-Disk -InputObject $d -PartitionStyle GPT -ErrorAction Stop | Out-Null; Update-HostStorageCache -ErrorAction Stop }
@@ -215,6 +224,29 @@ try {
                 if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -ne $record.Hash) { throw 'ISO copy verification failed.' }
             }
         }
+        if ($isVentoyLibrary) {
+            $stage = 'Install and verify the SlothBoot USB menu'
+            $d = Get-VerifiedTarget
+            $p = Get-Partition -DiskNumber $d.Number -PartitionNumber $ventoyFirst.PartitionNumber -ErrorAction Stop
+            $liveVolume = Get-Volume -Partition $p -ErrorAction Stop
+            if ($p.Offset -ne $ventoyFirst.Offset -or $p.Size -ne $ventoyFirst.Size -or $liveVolume.UniqueId -ne $check.UniqueId -or [string]::IsNullOrWhiteSpace($liveVolume.UniqueId) -or $liveVolume.DriveLetter -ne $check.DriveLetter) { throw 'USB menu destination changed.' }
+            $menu = Join-Path ('{0}:\' -f $liveVolume.DriveLetter) 'ventoy'
+            if (Test-Path -LiteralPath $menu) { throw 'Refusing to overwrite an existing Ventoy configuration.' }
+            $themedir = Join-Path $menu 'slothboot'
+            New-Item -ItemType Directory -Path $menu -ErrorAction Stop | Out-Null
+            New-Item -ItemType Directory -Path $themedir -ErrorAction Stop | Out-Null
+            $assetFiles = @(
+                @{ Path = (Join-Path $themedir 'theme.txt'); Content = $env:SLOTHBOOT_VENTOY_THEME },
+                @{ Path = (Join-Path $menu 'ventoy.json'); Content = $env:SLOTHBOOT_VENTOY_CONFIG }
+            )
+            $utf8 = [Text.UTF8Encoding]::new($false, $true)
+            foreach ($asset in $assetFiles) {
+                $bytes = $utf8.GetBytes($asset.Content)
+                $stream = [IO.File]::Open($asset.Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+                if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($asset.Path)) -cne [Convert]::ToBase64String($bytes)) { throw 'SlothBoot menu file verification failed.' }
+            }
+        }
         $verified += [pscustomobject]@{Number=$p.PartitionNumber;Offset=$p.Offset;Size=$p.Size;FileSystem=$v.FileSystem;Label=$expectedLabel}
         $created += ('{0}: {1} ({2}; {3} verified ISO files)' -f $check.DriveLetter,$check.FileSystemLabel,$check.FileSystem,$records.Count)
     }
@@ -231,7 +263,7 @@ try {
             if ($v.FileSystem -ine $record.FileSystem -or ([string]$v.FileSystemLabel).Trim() -ine $record.Label.Trim()) { throw "Final filesystem readback failed for partition $($record.Number)." }
         }
     }
-    $suffix = if ($plan.Ventoy -eq $true) { '. Ventoy installed; reboot and test supported ISO boot. Custom SlothBoot dashboard not installed. Logs: ' + $ventoyWork } else { '. Not bootable.' }
+    $suffix = if ($plan.Ventoy -eq $true) { '. SlothBoot USB menu files installed and verified. Select the USB in your firmware boot picker, then select an ISO. Boot still needs to be tested on this PC. Logs: ' + $ventoyWork } else { '. Not bootable.' }
     [pscustomobject]@{Message=('Volumes created and verified: ' + ($created -join '; ') + $suffix)} | ConvertTo-Json -Compress
 } catch {
     $detail = $_.Exception.Message

@@ -1,0 +1,15 @@
+{
+  "control": [
+    { "VTOY_DEFAULT_MENU_MODE": "0" },
+    { "VTOY_DEFAULT_SEARCH_ROOT": "/ISO" },
+    { "VTOY_WIN11_BYPASS_CHECK": "0" },
+    { "VTOY_WIN11_BYPASS_NRO": "0" },
+    { "VTOY_SECURE_BOOT_POLICY": "1" }
+  ],
+  "theme": {
+    "file": "/ventoy/slothboot/theme.txt",
+    "ventoy_left": "8%",
+    "ventoy_top": "88%",
+    "ventoy_color": "#9cac9e"
+  }
+}
