@@ -9,6 +9,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      SLOTHBOOT_SIGNER_SHA256: ${{ vars.SLOTHBOOT_SIGNER_SHA256 }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Rust
@@ -18,8 +20,10 @@ jobs:
         run: |
           $tokens = $null
           $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'src/storage_builder.ps1').Path, [ref]$tokens, [ref]$errors) | Out-Null
-          if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
+          foreach ($file in @('src/storage_builder.ps1','src/install_update.ps1','scripts/sign-release.ps1')) {
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { $errors | Out-String | Write-Error; exit 1 }
+          }
       - name: Run tests
         run: cargo test
       - name: Compile release
@@ -29,6 +33,12 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist
           Copy-Item target/release/slothboot.exe dist/SlothBoot-Portable.exe
+      - name: Sign portable executable when configured
+        shell: powershell
+        env:
+          SLOTHBOOT_SIGNING_PFX: ${{ secrets.SLOTHBOOT_SIGNING_PFX }}
+          SLOTHBOOT_SIGNING_PASSWORD: ${{ secrets.SLOTHBOOT_SIGNING_PASSWORD }}
+        run: ./scripts/sign-release.ps1 -Path 'dist/SlothBoot-Portable.exe'
       - name: Package Windows installer
         shell: pwsh
         run: |
@@ -38,6 +48,12 @@ jobs:
           if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found" }
           & $iscc SlothBoot.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Sign installer when configured
+        shell: powershell
+        env:
+          SLOTHBOOT_SIGNING_PFX: ${{ secrets.SLOTHBOOT_SIGNING_PFX }}
+          SLOTHBOOT_SIGNING_PASSWORD: ${{ secrets.SLOTHBOOT_SIGNING_PASSWORD }}
+        run: ./scripts/sign-release.ps1 -Path 'dist/SlothBoot-Setup.exe'
       - name: Upload executables
         uses: actions/upload-artifact@v4
         with:
