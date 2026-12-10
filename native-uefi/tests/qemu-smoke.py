@@ -28,6 +28,16 @@ def fat_image(file, files):
         command("mcopy", "-i", str(file), str(source), "::" + destination)
 
 
+def live_system_started(log_text, iso_bytes):
+    return (
+        f"loop0: detected capacity change from 0 to {iso_bytes // 512}\n" in log_text
+        and "Loaded initrd from LINUX_EFI_INITRD_MEDIA_GUID" in log_text
+        and "iso-scan/filename=/SlothBootISO/Ubuntu-Live.iso" in log_text
+        and "systemd[1]: systemd " in log_text
+        and "running in system mode" in log_text
+    )
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--loader", required=True, type=Path)
@@ -147,8 +157,8 @@ def main():
                     time.sleep(2.5)
                     key("2")
                     key("ret")
-                    # A kernel banner alone is not sufficient: look for a real
-                    # console/service after Casper found and mounted the live ISO.
+                    # A kernel banner alone is not sufficient. After Casper mounts
+                    # the full ISO, Ubuntu's live root switches to system-mode PID 1.
                     live_ready = False
                     deadline = time.monotonic() + 260
                     while time.monotonic() < deadline:
@@ -156,8 +166,7 @@ def main():
                         log_text = serial.read_text(errors="replace")
                         if args.live_screenshot:
                             shutil.copy(screen("iso-current.ppm"), args.live_screenshot)
-                        if ("Ubuntu 22.04" in log_text and ("Reached target" in log_text or "login:" in log_text)
-                            and ("Subiquity" in log_text or "Initial cloud-init job" in log_text)):
+                        if live_system_started(log_text, args.ubuntu_iso.stat().st_size):
                             live_ready = True
                             print("Ubuntu booted from the ISO file on the virtual USB.", flush=True)
                             break
