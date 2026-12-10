@@ -1,8 +1,8 @@
 //! Windows drive studio UI. Boot screen is a desktop preview.
 use eframe::egui::{self, Color32, RichText};
 use crate::{model::{Disk, Partition, Profile, Purpose}, discovery::{scan, ScanResult}, planner::allocation, storage, disk_image, updater};
-pub(crate) struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>>, scan_job:Option<std::sync::mpsc::Receiver<Result<ScanResult,String>>>, scan_started:bool, scan_status:String, erase_wd:bool, ventoy:bool, update_started:bool, update_status:String, available_update:Option<updater::Update>, update_job:Option<std::sync::mpsc::Receiver<Result<Option<updater::Update>,String>>>, storage_job:Option<std::sync::mpsc::Receiver<Result<String,String>>> }
-impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Ready — select a drive and configure partitions.".into(),tab:0,boot_selected:0,image_job:None,scan_job:None,scan_started:false,scan_status:"Not scanned".into(),erase_wd:false,ventoy:false,update_started:false,update_status:"Checking for updates...".into(),available_update:None,update_job:None,storage_job:None} } }
+pub(crate) struct App { profile:Profile, disks:Vec<Disk>, selected:Option<usize>, capacity:u64, status:String, tab:usize, boot_selected:usize, image_job:Option<std::sync::mpsc::Receiver<Result<(),String>>>, scan_job:Option<std::sync::mpsc::Receiver<Result<ScanResult,String>>>, scan_started:bool, scan_status:String, erase_wd:bool, ventoy:bool, update_started:bool, startup_update:bool, update_status:String, available_update:Option<updater::Update>, update_job:Option<std::sync::mpsc::Receiver<Result<Option<updater::Update>,String>>>, storage_job:Option<std::sync::mpsc::Receiver<Result<String,String>>> }
+impl Default for App { fn default()->Self { Self{profile:Profile{partitions:vec![],accent:[57,255,120]},disks:vec![],selected:None,capacity:1862,status:"Ready — select a drive and configure partitions.".into(),tab:0,boot_selected:0,image_job:None,scan_job:None,scan_started:false,scan_status:"Not scanned".into(),erase_wd:false,ventoy:false,update_started:std::env::args().any(|a|a=="--skip-update-once"),startup_update:true,update_status:if std::env::args().any(|a|a=="--skip-update-once"){"Previous update failed; running existing version. Check again manually.".into()}else{"Checking for updates...".into()},available_update:None,update_job:None,storage_job:None} } }
 fn dot_text(ui: &mut egui::Ui, text: &str, pitch: f32, color: Color32) {
  let (r, _) = ui.allocate_exact_size(egui::vec2(text.chars().count() as f32 * 6.0 * pitch, 8.0*pitch), egui::Sense::hover());
  for (i,c) in text.to_ascii_uppercase().chars().enumerate() {
@@ -35,7 +35,7 @@ fn move_portable_isos(parts:&mut [Partition])->usize{
 }
 impl App {
  fn check_updates(&mut self){
- if self.update_job.is_some(){return;}
+ if self.update_job.is_some(){return;} if self.update_started{self.startup_update=false;}
  self.update_started=true;self.available_update=None;self.update_status="Checking for updates...".into();
  let(tx,rx)=std::sync::mpsc::channel();self.update_job=Some(rx);
  std::thread::spawn(move||{let _=tx.send(updater::check());});
@@ -51,10 +51,11 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  if !self.scan_started {self.start_scan();}
  if !self.update_started {self.check_updates();}
  if let Some(job)=&self.update_job{match job.try_recv(){
- Ok(result)=>{match result{Ok(Some(update))=>{self.update_status=format!("New preview build {} available.",update.build);self.available_update=Some(update);},Ok(None)=>self.update_status="No newer published preview found.".into(),Err(e)=>self.update_status=e};self.update_job=None;},
- Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.update_status="Update check stopped.".into();self.update_job=None;},
+ Ok(result)=>{let startup=self.startup_update;self.startup_update=false;match result{Ok(Some(update))=>{self.update_status=format!("New preview build {} available.",update.build);if startup&&updater::can_auto_install()&&self.storage_job.is_none()&&self.image_job.is_none(){match updater::launch_install(&update){Ok(())=>std::process::exit(0),Err(e)=>self.update_status=e}}self.available_update=Some(update);},Ok(None)=>self.update_status="No newer published preview found.".into(),Err(e)=>self.update_status=e};self.update_job=None;},
+ Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.update_status="Update check stopped.".into();self.startup_update=false;self.update_job=None;},
  Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(250))
  }}
+ if self.startup_update&&self.update_job.is_some(){egui::CentralPanel::default().show(ctx,|ui|{ui.heading("SlothBoot Studio");ui.spinner();ui.label("Checking for updates before starting...");});return;}
  if let Some(job)=&self.storage_job {match job.try_recv(){Ok(result)=>{self.status=result.unwrap_or_else(|e|format!("Storage build failed: {e}"));self.storage_job=None;self.start_scan();},Err(std::sync::mpsc::TryRecvError::Disconnected)=>{self.status="Storage worker stopped; inspect target before retrying".into();self.storage_job=None;},Err(std::sync::mpsc::TryRecvError::Empty)=>ctx.request_repaint_after(std::time::Duration::from_millis(150))}}
  if let Some(job)=&self.scan_job{match job.try_recv(){
  Ok(result)=>{match result{Ok(r)=>{self.disks=r.disks;self.scan_status=r.message;},Err(e)=>{self.scan_status=e;}}self.scan_job=None;},
@@ -82,7 +83,7 @@ impl eframe::App for App { fn update(&mut self,ctx:&egui::Context,_:&mut eframe:
  ui.horizontal_wrapped(|ui|{
  ui.label(&self.update_status);
  if ui.add_enabled(self.update_job.is_none(),egui::Button::new("Check again")).clicked(){self.check_updates();}
- if let Some(update)=&self.available_update{if ui.add_enabled(self.storage_job.is_none()&&self.image_job.is_none(),egui::Button::new("Get update")).clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));}}
+ if let Some(update)=&self.available_update{if ui.add_enabled(self.storage_job.is_none()&&self.image_job.is_none(),egui::Button::new("Get update")).clicked(){ui.ctx().open_url(egui::OpenUrl::new_tab(&update.url));}if !updater::can_auto_install(){ui.label("Manual installation required for unsigned builds or portable copies.");}}
  });
  surface().show(ui,|ui|{
  ui.set_min_width(ui.available_width());
