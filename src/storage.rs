@@ -86,7 +86,8 @@ pub fn execute(plan:Plan)->Result<String,String>{
    assert_eq!(cfg["theme"]["file"], "/ventoy/slothboot/theme.txt");
    let settings = cfg["control"].as_array().unwrap();
    assert!(settings.iter().any(|v| v["VTOY_DEFAULT_SEARCH_ROOT"] == "/ISO"));
-   assert!(settings.iter().any(|v| v["VTOY_MENU_TIMEOUT"] == "0"));
+   assert!(settings.iter().all(|v| v.get("VTOY_MENU_TIMEOUT").is_none()));
+   assert!(settings.iter().any(|v| v["VTOY_SECURE_BOOT_POLICY"] == "1"));
    let theme = include_str!("boot/theme.txt");
    assert!(theme.contains("+ boot_menu {") && theme.contains("Enter: boot"));
  }
