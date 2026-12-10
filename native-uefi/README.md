@@ -1,4 +1,4 @@
-# SlothBoot Native UEFI 0.1
+# SlothBoot Native UEFI: Linux ISO preview
 
 A standalone x64 UEFI boot picker. It draws its own graphical cards and starts a selected EFI application through the firmware. It does not bundle or require Ventoy. It does not change disks, create partitions, or write to UEFI boot variables.
 
@@ -10,7 +10,17 @@ In the graphical picker, select a card with arrow keys or the corresponding numb
 
 - Standard loaders are detected on UEFI-readable partitions: Windows Boot Manager, Ubuntu/Zorin, Fedora, Debian, and systemd-boot. Distro shims are preferred where available. The menu doesn't rewrite any loader, change its configuration, or search unsupported filesystems.
 - To add a compatible, trusted x64 UEFI app or Linux Unified Kernel Image, put its `.efi` file in `EFI/SlothBoot/Entries/` on the same USB. Use a short ASCII filename such as `Diagnostics.efi`. Automatic scanning deliberately avoids running arbitrary files on other drives or re-listing the fallback loader.
-- This preview does not boot arbitrary ISO files, emulate a virtual CD, install persistent operating systems, or support legacy BIOS, ARM, or Raspberry Pi boot. It is not a drop-in Ventoy replacement yet. Preview 8 of the separate Windows builder remains the interim ISO option.
+- The experimental **Linux live ISO** path is limited to Casper-based x64 ISOs with `/casper/vmlinuz` and `/casper/initrd`. It does not emulate a CD, boot Windows or Hiren’s ISOs, install persistent operating systems, or support legacy BIOS, ARM, or Raspberry Pi boot. Preview 8 of the separate Windows builder remains the broader ISO option.
+
+### Try direct Linux ISO boot in a VM
+
+1. Use a disposable virtual FAT32 USB containing the packaged `EFI` folder. Do not attach physical disks.
+2. Download a trusted x64 Ubuntu Server 22.04.5 ISO from [Ubuntu](https://releases.ubuntu.com/jammy/) and compare its SHA-256 to the publisher's checksum. Keep the file intact. Copy it to `SlothBootISO/Ubuntu-Live.iso` on the same virtual USB.
+3. Boot the virtual USB in x64 UEFI. Select the **Ubuntu-Live** card and press **Enter**. Stop at the installer if you are only testing the boot path.
+
+Use ASCII letters, digits, hyphens, underscores, and dots in ISO filenames. Keep names at 80 characters or less and start with a letter or digit. FAT32 cannot store a file of 4 GiB or more. The ISO path refuses to boot unless firmware explicitly reports Secure Boot inactive; use a test VM with that firmware configuration rather than changing the settings on your everyday PC. SlothBoot does not authenticate an ISO or its initial RAM disk: verify the download before you place it on the boot device.
+
+SlothBoot reads the kernel and initrd from ISO9660, starts the kernel through the [Linux EFI stub](https://docs.kernel.org/arch/x86/boot.html), and passes the ISO path to Casper so it can mount the live system after firmware exits. It does not need Ventoy or GRUB for this path.
 
 ## Build and smoke test
 
@@ -21,4 +31,4 @@ rustup target add x86_64-unknown-uefi
 cargo build --manifest-path native-uefi/Cargo.toml --locked --target x86_64-unknown-uefi --release --bins --examples
 ```
 
-The native binary is `native-uefi/target/x86_64-unknown-uefi/release/slothboot-uefi.efi`. The CI workflow uses QEMU/OVMF, and FAT image tools. It builds two disposable images, verifies the actual menu on screen, then starts a probe on the SlothBoot USB and a probe in the standard loader path on a second device. Those probes verify they were started with the expected device handle. The fixture does not run Windows or Linux and doesn't validate boot on physical PCs.
+The native binary is `native-uefi/target/x86_64-unknown-uefi/release/slothboot-uefi.efi`. The CI workflow uses QEMU/OVMF, and FAT image tools. It builds two disposable images, verifies the actual menu on screen, then starts a probe on the SlothBoot USB and a probe in the standard loader path on a second device. Those probes verify they were started with the expected device handle. The default fixture does not run Windows or Linux and doesn't validate physical PCs. An optional end-to-end integration test accepts the verified Ubuntu Server 22.04.5 ISO via `--ubuntu-iso`. Use the secure-capable OVMF CODE image with the **unprovisioned** OVMF VARS template for that test. The VM uses only disposable images and has no network. The small ISO9660 parser tests can run on a host with `rustc --edition=2024 --test native-uefi/src/iso9660.rs -o /tmp/sloth-iso-tests && /tmp/sloth-iso-tests`.

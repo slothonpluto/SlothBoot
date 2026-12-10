@@ -3,6 +3,9 @@
 
 extern crate alloc;
 
+mod iso9660;
+mod live_iso;
+
 use alloc::{
     format,
     string::{String, ToString},
@@ -20,7 +23,7 @@ use uefi::proto::console::{
     text::{Key, ScanCode},
 };
 use uefi::proto::device_path::{
-    DevicePath,
+    DevicePath, PoolDevicePath,
     build::{DevicePathBuilder, media::FilePath},
 };
 use uefi::proto::loaded_image::LoadedImage;
@@ -62,6 +65,7 @@ struct Entry {
     origin: String,
     volume: Handle,
     path: CString16,
+    iso_name: Option<String>,
 }
 
 fn scan_entries() -> Vec<Entry> {
@@ -102,9 +106,45 @@ fn scan_entries() -> Vec<Entry> {
                 origin: "SLOTHBOOT USB / EFI FILE".into(),
                 volume,
                 path,
+                iso_name: None,
             });
         }
         entries.sort_by_key(|e| e.label.to_ascii_lowercase());
+    }
+    // ISO boot stays opt-in: only this folder on the SlothBoot device is scanned.
+    if let Some(volume) = boot_volume
+        && let Ok(mut fs) = boot::open_protocol_exclusive::<SimpleFileSystem>(volume)
+        && let Ok(mut root) = fs.open_volume()
+        && let Ok(dir_path) = CString16::try_from(live_iso::DIR)
+        && let Ok(handle) = root.open(&dir_path, FileMode::Read, FileAttribute::empty())
+        && let Ok(FileType::Dir(mut dir)) = handle.into_type()
+    {
+        let start = entries.len();
+        // Cap the combined removable-media entries and directory work.
+        for _ in 0..512 {
+            if entries.len() == ENTRY_LIMIT / 2 {
+                break;
+            }
+            let Ok(Some(info)) = dir.read_entry_boxed() else {
+                break;
+            };
+            let name = info.file_name().to_string();
+            if !info.is_regular_file() || !live_iso::valid_name(&name) {
+                continue;
+            }
+            let Ok(path) = CString16::try_from(format!("{}\\{}", live_iso::DIR, name).as_str())
+            else {
+                continue;
+            };
+            entries.push(Entry {
+                label: name[..name.len() - 4].to_string(),
+                origin: "SLOTHBOOT USB / LINUX LIVE ISO".into(),
+                volume,
+                path,
+                iso_name: Some(name),
+            });
+        }
+        entries[start..].sort_by_key(|e| e.label.to_ascii_lowercase());
     }
     for (i, volume) in volumes.into_iter().enumerate() {
         if entries.len() == ENTRY_LIMIT {
@@ -140,6 +180,7 @@ fn scan_entries() -> Vec<Entry> {
                     origin,
                     volume,
                     path,
+                    iso_name: None,
                 });
                 break;
             }
@@ -148,7 +189,7 @@ fn scan_entries() -> Vec<Entry> {
     entries
 }
 
-fn launch(item: &Entry) -> Result<(), Status> {
+fn file_device_path(item: &Entry) -> Result<PoolDevicePath, Status> {
     // Pass the full device path so the child can locate its volume and dependencies.
     let base = boot::open_protocol_exclusive::<DevicePath>(item.volume).map_err(|e| e.status())?;
     let mut scratch = Vec::new();
@@ -159,10 +200,14 @@ fn launch(item: &Entry) -> Result<(), Status> {
         .and_then(|builder| builder.finalize())
         .map_err(|_| Status::INVALID_PARAMETER)?;
     let file_node = tail.node_iter().next().ok_or(Status::NOT_FOUND)?;
-    let full_path = base
-        .append_node(file_node)
-        .map_err(|_| Status::UNSUPPORTED)?;
-    drop(base);
+    base.append_node(file_node).map_err(|_| Status::UNSUPPORTED)
+}
+
+fn launch(item: &Entry) -> Result<(), Status> {
+    if let Some(name) = &item.iso_name {
+        return live_iso::launch(item, name);
+    }
+    let full_path = file_device_path(item)?;
     let image = boot::load_image(
         boot::image_handle(),
         LoadImageSource::FromDevicePath {
@@ -482,8 +527,15 @@ impl Cursor {
 }
 
 fn try_boot(entries: &[Entry], selected: usize) -> String {
+    let iso = entries[selected].iso_name.is_some();
     let message = match launch(&entries[selected]) {
         Ok(()) => format!("{} returned to SlothBoot.", entries[selected].label),
+        Err(Status::SECURITY_VIOLATION | Status::ACCESS_DENIED) if iso => {
+            "ISO boot blocked by firmware policy. Try the preview in a test VM.".into()
+        }
+        Err(Status::UNSUPPORTED) if iso => {
+            "Unsupported ISO. Use an x64 Ubuntu Casper live ISO.".into()
+        }
         Err(Status::SECURITY_VIOLATION | Status::ACCESS_DENIED) => {
             "Firmware rejected the image. Use EFI files trusted by this PC.".into()
         }

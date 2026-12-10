@@ -16,7 +16,7 @@ def command(*args):
 def fat_image(file, files):
     unique_dirs = set()
     with open(file, "xb") as handle:
-        handle.truncate(128 * 1024 * 1024)
+        handle.truncate(128 * 1024 * 1024 + sum(source.stat().st_size for source in files.values()))
     command("mkfs.fat", "-F", "32", str(file))
     for destination, source in files.items():
         dirs = destination.strip("/").split("/")[:-1]
@@ -36,6 +36,9 @@ def main():
     p.add_argument("--ovmf-vars", required=True, type=Path)
     p.add_argument("--bios-directory", type=Path)
     p.add_argument("--screenshot", type=Path)
+    p.add_argument("--ubuntu-iso", type=Path, help="Optional stock Casper ISO integration test")
+    p.add_argument("--serial-output", type=Path, help="Save serial output for diagnosing integration failures")
+    p.add_argument("--live-screenshot", type=Path, help="Refresh a debug screenshot while waiting for Ubuntu")
     args = p.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="slothboot-test-") as temp:
@@ -44,11 +47,14 @@ def main():
         marker.write_text("Disposable QEMU test fixture.")
         usb = work / "usb.raw"
         other = work / "other.raw"
-        fat_image(usb, {
+        usb_files = {
             "/EFI/BOOT/BOOTX64.EFI": args.loader,
             "/EFI/SlothBoot/Entries/USB Diagnostics.efi": args.probe,
             "/SLOTHBOOT-TEST-VOLUME": marker,
-        })
+        }
+        if args.ubuntu_iso:
+            usb_files["/SlothBootISO/Ubuntu-Live.iso"] = args.ubuntu_iso
+        fat_image(usb, usb_files)
         fat_image(other, {
             "/EFI/Microsoft/Boot/bootmgfw.efi": args.probe,
             "/WINDOWS-VOLUME-MARKER": marker,
@@ -56,7 +62,7 @@ def main():
         vars_file = work / "vars.fd"
         shutil.copy(args.ovmf_vars, vars_file)
         serial = work / "serial.log"
-        cmd = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-m", "512", "-nic", "none",
+        cmd = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-m", "4096" if args.ubuntu_iso else "512", "-nic", "none",
                "-display", "none", "-no-reboot", "-serial", "file:" + str(serial),
                "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                "-drive", f"if=pflash,format=raw,file={vars_file}",
@@ -133,11 +139,39 @@ def main():
                 key("ret")
                 wait_for_marker("SLOTHBOOT_USB_CHAINLOAD_OK")
                 time.sleep(2.5)
-                key("right")
+                key("3" if args.ubuntu_iso else "2")
                 key("ret")
                 wait_for_marker("SLOTHBOOT_OTHER_DEVICE_CHAINLOAD_OK")
                 print("EFI application started from the SlothBoot USB and from a second volume.")
+                if args.ubuntu_iso:
+                    time.sleep(2.5)
+                    key("2")
+                    key("ret")
+                    # A kernel banner alone is not sufficient: look for a real
+                    # console/service after Casper found and mounted the live ISO.
+                    live_ready = False
+                    deadline = time.monotonic() + 260
+                    while time.monotonic() < deadline:
+                        time.sleep(1)
+                        log_text = serial.read_text(errors="replace")
+                        if args.live_screenshot:
+                            shutil.copy(screen("iso-current.ppm"), args.live_screenshot)
+                        if ("Ubuntu 22.04" in log_text and ("Reached target" in log_text or "login:" in log_text)
+                            and ("Subiquity" in log_text or "Initial cloud-init job" in log_text)):
+                            live_ready = True
+                            print("Ubuntu booted from the ISO file on the virtual USB.", flush=True)
+                            break
+                        if "Unable to find a medium" in log_text or "Kernel panic" in log_text:
+                            break
+                    else:
+                        log_text = serial.read_text(errors="replace")
+                    if not live_ready:
+                        if args.screenshot:
+                            shutil.copy(screen("iso-failure.ppm"), args.screenshot.with_suffix(".failure.ppm"))
+                        raise AssertionError(f"Ubuntu live boot not verified: {log_text[-3500:]!r}")
             finally:
+                if args.serial_output and serial.exists():
+                    shutil.copy(serial, args.serial_output)
                 vm.terminate()
                 vm.wait(timeout=8)
 
