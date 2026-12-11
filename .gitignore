@@ -4,3 +4,5 @@
 *.vhd
 *.vhdx
 *.user
+
+/native-uefi/target/
