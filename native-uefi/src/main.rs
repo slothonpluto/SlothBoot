@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod iso9660;
 mod live_iso;
+mod zima;
 
 use alloc::{
     format,
@@ -534,7 +535,7 @@ fn try_boot(entries: &[Entry], selected: usize) -> String {
             "ISO boot blocked by firmware policy. Try the preview in a test VM.".into()
         }
         Err(Status::UNSUPPORTED) if iso => {
-            "Unsupported ISO. Use an x64 Ubuntu Casper live ISO.".into()
+            "Unsupported ISO. Use a supported Ubuntu or ZimaOS ISO.".into()
         }
         Err(Status::SECURITY_VIOLATION | Status::ACCESS_DENIED) => {
             "Firmware rejected the image. Use EFI files trusted by this PC.".into()

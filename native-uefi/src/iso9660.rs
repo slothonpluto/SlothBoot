@@ -1,5 +1,5 @@
 //! Bounded reader for the primary ISO9660 tree. No Rock Ridge or Joliet is needed
-//! for the ASCII /casper/vmlinuz and /casper/initrd paths in supported images.
+//! for the ASCII installer paths in the supported Ubuntu and ZimaOS images.
 extern crate alloc;
 use alloc::vec::Vec;
 
@@ -89,10 +89,16 @@ fn find(dir: &[u8], name: &[u8], directory: bool, image_len: u64) -> Result<Exte
     Err(Error::Unsupported)
 }
 
-pub fn casper_files(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    Casper,
+    Zima,
+}
+
+pub fn live_files(
     image_len: u64,
     read: &mut impl FnMut(u64, &mut [u8]) -> Result<(), Error>,
-) -> Result<(Extent, Extent), Error> {
+) -> Result<(Profile, Extent, Extent), Error> {
     let mut descriptor = [0; BLOCK as usize];
     for lba in 16..48 {
         if (lba + 1) * BLOCK > image_len {
@@ -113,9 +119,21 @@ pub fn casper_files(
                 }
                 let root = extent(&descriptor[156..156 + len], image_len)?;
                 let root = read_extent(read, root, 1024 * 1024)?;
-                let dir = find(&root, b"casper", true, image_len)?;
+                let label = &descriptor[40..72];
+                let profile =
+                    if &label[..9] == b"ZIMAOSISO" && label[9..].iter().all(|b| *b == b' ') {
+                        Profile::Zima
+                    } else {
+                        Profile::Casper
+                    };
+                let folder: &[u8] = match profile {
+                    Profile::Casper => b"casper",
+                    Profile::Zima => b"install.amd",
+                };
+                let dir = find(&root, folder, true, image_len)?;
                 let dir = read_extent(read, dir, 1024 * 1024)?;
                 return Ok((
+                    profile,
                     find(&dir, b"vmlinuz", false, image_len)?,
                     find(&dir, b"initrd", false, image_len)?,
                 ));
@@ -163,11 +181,12 @@ mod tests {
     }
 
     fn parse(image: &[u8]) -> Result<(Extent, Extent), Error> {
-        casper_files(image.len() as u64, &mut |offset, into| {
+        live_files(image.len() as u64, &mut |offset, into| {
             let offset = offset as usize;
             into.copy_from_slice(image.get(offset..offset + into.len()).ok_or(Error::Read)?);
             Ok(())
         })
+        .map(|(_, k, i)| (k, i))
     }
 
     #[test]
@@ -201,5 +220,26 @@ mod tests {
             read_extent(&mut |_, _| panic!("should not read"), ext, 1024),
             Err(Error::Unsupported)
         ));
+    }
+
+    #[test]
+    fn selects_zima_by_volume_label_and_expected_directory() {
+        let mut v = fixture();
+        let label = &mut v[16 * 2048 + 40..16 * 2048 + 72];
+        label.fill(b' ');
+        label[..9].copy_from_slice(b"ZIMAOSISO");
+        assert!(matches!(parse(&v), Err(Error::Unsupported)));
+        let install = record(22, 4096, 2, b"INSTALL.AMD");
+        v[20 * 2048..21 * 2048].fill(0);
+        v[20 * 2048..20 * 2048 + install.len()].copy_from_slice(&install);
+        let (profile, kernel, initrd) = live_files(v.len() as u64, &mut |offset, into| {
+            let offset = offset as usize;
+            into.copy_from_slice(v.get(offset..offset + into.len()).ok_or(Error::Read)?);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(profile, Profile::Zima);
+        assert_eq!(kernel.offset, 24 * BLOCK);
+        assert_eq!(initrd.offset, 25 * BLOCK);
     }
 }

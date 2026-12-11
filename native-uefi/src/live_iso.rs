@@ -1,5 +1,5 @@
 //! Start a Casper Linux kernel from a trusted ISO without GRUB or Ventoy.
-use crate::{Entry, file_device_path, iso9660};
+use crate::{Entry, file_device_path, iso9660, zima};
 use alloc::{boxed::Box, format, vec::Vec};
 use core::{
     ffi::c_void,
@@ -103,10 +103,7 @@ pub fn launch(entry: &Entry, name: &str) -> Result<(), Status> {
 }
 
 fn launch_inner(entry: &Entry, name: &str) -> Result<(), Status> {
-    let options = CString16::try_from(format!(
-        "boot=casper iso-scan/filename=/SlothBootISO/{name} noprompt noeject console=ttyS0,115200 console=tty0 ---"
-    ).as_str()).map_err(|_| Status::INVALID_PARAMETER)?;
-    let (kernel, initrd) = {
+    let (profile, kernel, mut initrd) = {
         let mut fs = boot::open_protocol_exclusive::<SimpleFileSystem>(entry.volume)
             .map_err(|e| e.status())?;
         let mut root = fs.open_volume().map_err(|e| e.status())?;
@@ -127,12 +124,26 @@ fn launch_inner(entry: &Entry, name: &str) -> Result<(), Status> {
                 .then_some(())
                 .ok_or(iso9660::Error::Read)
         };
-        let (kernel, initrd) = iso9660::casper_files(length, &mut read).map_err(status)?;
+        let (profile, kernel, initrd) = iso9660::live_files(length, &mut read).map_err(status)?;
+        if profile == iso9660::Profile::Zima && length != zima::IMAGE_LEN {
+            return Err(Status::UNSUPPORTED);
+        }
         (
+            profile,
             iso9660::read_extent(&mut read, kernel, 96 * 1024 * 1024).map_err(status)?,
             iso9660::read_extent(&mut read, initrd, 384 * 1024 * 1024).map_err(status)?,
         )
     };
+    let options = match profile {
+        iso9660::Profile::Casper => format!(
+            "boot=casper iso-scan/filename=/SlothBootISO/{name} noprompt noeject console=ttyS0,115200 console=tty0 ---"
+        ),
+        iso9660::Profile::Zima => {
+            zima::append_adapter(&mut initrd)?;
+            zima::startup_options(entry.volume, name)?
+        }
+    };
+    let options = CString16::try_from(options.as_str()).map_err(|_| Status::INVALID_PARAMETER)?;
     // The EFI image must also have the x86 Linux boot-protocol signature.
     if kernel.get(..2) != Some(b"MZ") || kernel.get(0x202..0x206) != Some(b"HdrS") {
         return Err(Status::UNSUPPORTED);

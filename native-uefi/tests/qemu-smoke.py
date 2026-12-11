@@ -46,7 +46,9 @@ def main():
     p.add_argument("--ovmf-vars", required=True, type=Path)
     p.add_argument("--bios-directory", type=Path)
     p.add_argument("--screenshot", type=Path)
-    p.add_argument("--ubuntu-iso", type=Path, help="Optional stock Casper ISO integration test")
+    iso = p.add_mutually_exclusive_group()
+    iso.add_argument("--ubuntu-iso", type=Path, help="Optional stock Casper ISO integration test")
+    iso.add_argument("--zima-iso", type=Path, help="Optional stock ZimaOS 1.8.1 installer ISO smoke test")
     p.add_argument("--serial-output", type=Path, help="Save serial output for diagnosing integration failures")
     p.add_argument("--live-screenshot", type=Path, help="Refresh a debug screenshot while waiting for Ubuntu")
     args = p.parse_args()
@@ -64,6 +66,8 @@ def main():
         }
         if args.ubuntu_iso:
             usb_files["/SlothBootISO/Ubuntu-Live.iso"] = args.ubuntu_iso
+        if args.zima_iso:
+            usb_files["/SlothBootISO/ZimaOS-1.8.1.iso"] = args.zima_iso
         fat_image(usb, usb_files)
         fat_image(other, {
             "/EFI/Microsoft/Boot/bootmgfw.efi": args.probe,
@@ -72,7 +76,7 @@ def main():
         vars_file = work / "vars.fd"
         shutil.copy(args.ovmf_vars, vars_file)
         serial = work / "serial.log"
-        cmd = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-m", "4096" if args.ubuntu_iso else "512", "-nic", "none",
+        cmd = ["qemu-system-x86_64", "-machine", "q35,accel=tcg", "-m", "4096" if args.ubuntu_iso or args.zima_iso else "512", "-nic", "none",
                "-display", "none", "-no-reboot", "-serial", "file:" + str(serial),
                "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf_code.resolve()}",
                "-drive", f"if=pflash,format=raw,file={vars_file}",
@@ -149,7 +153,7 @@ def main():
                 key("ret")
                 wait_for_marker("SLOTHBOOT_USB_CHAINLOAD_OK")
                 time.sleep(2.5)
-                key("3" if args.ubuntu_iso else "2")
+                key("3" if args.ubuntu_iso or args.zima_iso else "2")
                 key("ret")
                 wait_for_marker("SLOTHBOOT_OTHER_DEVICE_CHAINLOAD_OK")
                 print("EFI application started from the SlothBoot USB and from a second volume.")
@@ -178,6 +182,22 @@ def main():
                         if args.screenshot:
                             shutil.copy(screen("iso-failure.ppm"), args.screenshot.with_suffix(".failure.ppm"))
                         raise AssertionError(f"Ubuntu live boot not verified: {log_text[-3500:]!r}")
+                if args.zima_iso:
+                    time.sleep(2.5)
+                    key("2")
+                    key("ret")
+                    deadline = time.monotonic() + 120
+                    while time.monotonic() < deadline:
+                        time.sleep(1)
+                        log_text = serial.read_text(errors="replace")
+                        if ("SLOTHBOOT_ZIMA_MEDIA_READY:" in log_text and "(read-only)" in log_text
+                                and "starting eudev" in log_text):
+                            print("Stock ZimaOS init started with the ISO exposed read-only.", flush=True)
+                            break
+                        if "SlothBoot ZimaOS:" in log_text or "Kernel panic" in log_text:
+                            raise AssertionError(f"ZimaOS boot failed: {log_text[-3500:]!r}")
+                    else:
+                        raise AssertionError(f"ZimaOS handoff not verified: {log_text[-3500:]!r}")
             finally:
                 if args.serial_output and serial.exists():
                     shutil.copy(serial, args.serial_output)
