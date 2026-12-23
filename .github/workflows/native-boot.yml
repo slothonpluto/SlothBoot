@@ -1,0 +1,43 @@
+name: Native UEFI boot manager
+on:
+  push:
+    branches: [main, native-boot-engine]
+    paths: ['native-boot/**', '.github/workflows/native-boot.yml']
+  pull_request:
+    branches: [main]
+    paths: ['native-boot/**', '.github/workflows/native-boot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: tianocore/edk2
+          ref: edk2-stable202408.01
+          path: edk2
+          persist-credentials: false
+          sparse-checkout: MdePkg/Include
+      - name: Install compiler and isolated test firmware
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld qemu-system-x86 ovmf
+      - name: Build native EFI applications and verify PE headers
+        run: bash native-boot/build.sh "$GITHUB_WORKSPACE/edk2/MdePkg/Include"
+      - name: Verify keyboard-selected EFI handoff in QEMU
+        run: python3 native-boot/smoke.py
+      - name: Package original SlothBoot EFI binary
+        run: |
+          mkdir -p native-build/EFI/BOOT
+          cp native-boot/out/BOOTX64.efi native-build/EFI/BOOT/BOOTX64.EFI
+          cp native-boot/README.md native-build/
+          (cd native-build && sha256sum EFI/BOOT/BOOTX64.EFI > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SlothBoot-Native-x64-UEFI
+          path: native-build/
+          if-no-files-found: error
