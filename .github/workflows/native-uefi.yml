@@ -1,0 +1,51 @@
+name: Native UEFI smoke test
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'native-uefi/**'
+      - '.github/workflows/native-uefi.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'native-uefi/**'
+      - '.github/workflows/native-uefi.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  uefi-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and VM tools
+        run: |
+          rustup update stable
+          rustup target add x86_64-unknown-uefi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf dosfstools mtools
+      - name: Build native EFI binary and test applications
+        run: |
+          rustc +stable --edition=2024 --test native-uefi/src/iso9660.rs -o /tmp/slothboot-iso-tests
+          /tmp/slothboot-iso-tests
+          cargo +stable fmt --manifest-path native-uefi/Cargo.toml --check
+          cargo +stable build --manifest-path native-uefi/Cargo.toml --locked --target x86_64-unknown-uefi --release --bins --examples
+      - name: Boot firmware and test launching from two virtual disks
+        run: |
+          mkdir -p native-dist/EFI/BOOT
+          timeout 100 python3 native-uefi/tests/qemu-smoke.py \
+              --loader native-uefi/target/x86_64-unknown-uefi/release/slothboot-uefi.efi \
+              --probe native-uefi/target/x86_64-unknown-uefi/release/examples/chainload-probe.efi \
+              --ovmf-code /usr/share/OVMF/OVMF_CODE_4M.fd \
+              --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd \
+              --screenshot "$PWD/native-dist/uefi-menu.ppm"
+          cp native-uefi/target/x86_64-unknown-uefi/release/slothboot-uefi.efi native-dist/EFI/BOOT/BOOTX64.EFI
+          cp native-uefi/README.md native-dist/README.md
+          (cd native-dist && sha256sum EFI/BOOT/BOOTX64.EFI > SHA256SUMS.txt)
+      - name: Package tested native loader
+        uses: actions/upload-artifact@v4
+        with:
+          name: SlothBoot-Native-UEFI-x64
+          path: native-dist
+          if-no-files-found: error
