@@ -1,6 +1,9 @@
 # SlothBoot Studio — 1.0 preview 8
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
+## Native SlothBoot boot engine (development track)
+SlothBoot is moving toward an independent multiboot engine rather than using Ventoy as its final implementation. The original x64 UEFI loader is developed in [native-boot/](native-boot/README.md): it discovers firmware-visible EFI loaders, selects one with the keyboard, and hands off through standard UEFI services. Native ISO boot and safe Studio integration are next milestones. The existing Windows installer remains the preview 8 legacy Ventoy test build until the native engine is validated. Check the [Native UEFI boot manager workflow](https://github.com/slothonpluto/SlothBoot/actions/workflows/native-boot.yml) for its separate experimental artifact.
+
 ## Download
 Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. The repository is public. Unsigned builds require manual installation. SlothBoot checks for updates on every normal startup; unattended installation is available only for releases signed by the configured trusted publisher.
 
