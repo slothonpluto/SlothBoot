@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#010803">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>SlothBoot 0.2 · Green dot matrix preview</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;background:#010803;color:#adffbc;font:15px/1.5 ui-monospace,Consolas,monospace}
+body{margin:0;display:flex;min-height:100svh;align-items:center;justify-content:center}
+main{width:min(100%,1280px,calc((100svh - 68px)*1.6));margin:auto}
+#panel{position:relative;width:100%;aspect-ratio:8/5;isolation:isolate}
+#display{width:100%;height:100%;display:block;user-select:none;-webkit-user-drag:none}
+button{font:inherit;color:inherit;cursor:pointer;background:transparent;border:1px solid #30bb61;border-radius:0;touch-action:manipulation}
+button:focus-visible{outline:2px dashed #e5ffee;outline-offset:-3px}
+.hot{position:absolute;margin:0;padding:0;border:0}
+.hot:hover,.hot:active{box-shadow:inset 0 0 0 2px #a9ffbb99}
+#info{border-top:1px solid #17492a;display:flex;align-items:center;gap:1.3em;justify-content:space-between;padding:11px 2.25%;min-height:56px;color:#97cfa4;font-size:13px}
+#mode{color:#39ff78;font-weight:bold;letter-spacing:.1em;white-space:nowrap}
+#note{flex:1}
+#controls{display:none}
+#notice{position:absolute;inset:0;align-items:center;justify-content:center;z-index:2;background:#010803db;backdrop-filter:blur(2px)}
+#notice:not([hidden]){display:flex}
+#notice div{width:min(82%,550px);padding:clamp(12px,2vw,34px);background:#020d06;border:4px double #39ff78;text-align:center}
+#notice strong{font-size:clamp(14px,2vw,24px);color:#39ff78;display:block}
+#notice p{margin:.8em 0;overflow-wrap:anywhere}
+#back{padding:6px 18px;border-color:#39ff78;background:#39ff78;color:#010803;font-weight:bold}
+#info button{font-size:13px;min-width:72px;padding:4px 10px}
+#info button:hover,#controls button:active{background:#39ff78;color:#010803}
+@media (max-width:700px) and (orientation:portrait){
+ body{align-items:flex-start}
+ main{width:100%;margin:auto 0}
+ #panel{aspect-ratio:4/3}
+ #info{display:grid;grid-template-columns:1fr auto;gap:10px;padding:14px}
+ #note{grid-row:2;grid-column:1/-1;min-height:40px}
+ #controls{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 14px 15px}
+ #controls button{min-height:49px;color:#adffbc;font-size:22px}
+ #controls button.wide{grid-column:span 2;background:#39ff78;color:#010803;font-size:16px;font-weight:700}
+ #controls button.label{font-size:14px}
+ #notice{font-size:12px}
+}
+@media (orientation:landscape) and (max-height:560px){
+ body{display:block}
+ main{width:min(100%,160svh);margin:0 auto}
+ #info{font-size:11px;gap:8px}
+}
+</style>
+</head>
+<body>
+<main>
+ <div id="panel" aria-label="SlothBoot menu">
+  <img id="display" src="data:image/png;base64,__FALLBACK__" alt="SlothBoot green dot matrix UEFI menu" draggable="false">
+  <div id="targets"></div>
+  <div id="notice" hidden role="dialog" aria-modal="true" aria-labelledby="msg"><div>
+    <strong id="msg"></strong><p id="extra"></p><button id="back">Return to menu</button>
+  </div></div>
+ </div>
+ <div id="info">
+  <span id="mode">PREVIEW ONLY</span>
+  <span id="note" aria-live="polite">Sample entries. Select a row or tab to explore the menu.</span>
+  <button id="toggle">Empty list</button>
+ </div>
+ <div id="controls" aria-label="Touch controls">
+  <button data-key="ArrowLeft" aria-label="Previous tab">←</button>
+  <button data-key="ArrowRight" aria-label="Next tab">→</button>
+  <button data-key="ArrowUp" aria-label="Previous loader">↑</button>
+  <button data-key="ArrowDown" aria-label="Next loader">↓</button>
+  <button class="label" data-key="Escape">Esc</button>
+  <button class="wide" data-key="Enter">Enter</button>
+  <button class="label" data-key="r">Rescan</button>
+ </div>
+ <noscript>Open this local file in a browser with JavaScript enabled to use the sample menu.</noscript>
+</main>
+<script>
+'use strict';
+const shots=__SCREENS__;
+const get=id=>document.getElementById(id);
+const names=['Windows Boot Manager','Ubuntu / Zorin','Fedora','Debian','SlothBoot Custom Loader','Removable EFI Loader'];
+const tabs=['Main','Boot','Details','Help','Exit'];
+const phone=matchMedia('(max-width:700px) and (orientation:portrait)');
+let tab=1,row=1,empty=false,dialog=false;
+function target(x,y,w,h,label,act,on=false) {
+  const b=document.createElement('button');
+  b.className='hot';b.setAttribute('aria-label',label);if(on)b.setAttribute('aria-pressed','true');
+  Object.assign(b.style,{left:x*100+'%',top:y*100+'%',width:w*100+'%',height:h*100+'%'});
+  b.onclick=act;get('targets').appendChild(b);
+}
+function render(note) {
+  const mobile=phone.matches, w=mobile?800:1280,h=mobile?600:800,pad=Math.floor(w/44);
+  const bar=Math.floor(h*.14),nav=Math.floor(h*.07);
+  const id=(mobile?'n':'w')+'-'+tab+'-'+(empty?'e':(tab===1||tab===2?row:0));
+  get('display').src='data:image/png;base64,'+shots[id];
+  get('display').alt='SlothBoot '+tabs[tab]+'. '+(empty?'No loaders found.':names[row]+' selected.');
+  get('note').textContent=note || (tab===1||tab===2?(empty?'No loaders in this example. Choose Sample list to restore the entries.':'Sample volume 0'+(row+1)+' · '+names[row]):tabs[tab]+' · Use the arrow keys or tap a tab.');
+  get('toggle').textContent=empty?'Sample list':'Empty list';
+  get('targets').replaceChildren();
+  tabs.forEach((t,i)=>target((pad+(w-2*pad)*i/5)/w,bar/h,(w-2*pad)/5/w,nav/h,t,()=>{tab=i;render()},i===tab));
+  if(tab===1&&!empty){
+    const start=bar+nav+Math.floor(h/30)+Math.floor(h/11)+Math.floor(h/58);
+    const rh=Math.floor((Math.floor(h*.90)-Math.floor(h/30)-Math.floor(h/8)-start-Math.floor(h/64))/6);
+    names.forEach((name,i)=>target(.033,(start+rh*i)/h,.607,rh/h,name,()=>{row=i;render()},i===row));
+  }
+  const labels=['Previous tab','Next tab','Previous entry','Next entry','Enter','Rescan','Return to firmware'];
+  const commands=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter','r','Escape'];
+  const rects=tab===1?(empty?[[0,.022,.065],[1,.087,.08],[5,.39,.22],[6,.82,.16]]:
+   [[0,.02,.045],[1,.065,.085],[2,.196,.044],[3,.24,.11],[4,.415,.155],[5,.64,.16],[6,.838,.15]]):
+   [[0,.02,.045],[1,.065,.09],[4,.282,.18],[5,.57,.2],[6,.833,.157]];
+  for(const [i,x,sw] of rects)target(x,.905,sw,.093,labels[i],()=>key(commands[i]));
+}
+function show(title,body){
+  dialog=true;get('msg').textContent=title;get('extra').textContent=body;
+  get('targets').inert=true;get('notice').hidden=false;get('back').focus({preventScroll:true});
+}
+function dismiss(){dialog=false;get('notice').hidden=true;get('targets').inert=false;render();}
+function key(k){
+  if(dialog){if(k==='Enter'||k==='Escape')dismiss();return}
+  switch(k){
+   case 'ArrowLeft':tab=(tab+4)%5;break;
+   case 'ArrowRight':tab=(tab+1)%5;break;
+   case 'F1':tab=tab===3?1:3;break;
+   case 'ArrowDown':if(tab===1&&!empty)row=(row+1)%6;break;
+   case 'ArrowUp':if(tab===1&&!empty)row=(row+5)%6;break;
+   case 'Home':case 'PageUp':if(tab===1&&!empty)row=0;break;
+   case 'End':case 'PageDown':if(tab===1&&!empty)row=5;break;
+   case 'r':case 'R':row=0;tab=1;return render(empty?'Rescan complete. No sample loaders found.':'Rescan complete. Six sample entries found.');
+   case 'Enter':
+     if(tab===1){if(!empty)show(names[row],'This would start the loader on volume 0'+(row+1)+'. The preview cannot boot a device.');return}
+     if(tab!==4){tab=1;break}
+   case 'Escape':return show('Return to firmware','This would exit SlothBoot and return control to your firmware.');
+  }
+  render();
+}
+get('toggle').onclick=()=>{empty=!empty;tab=1;row=0;render()};
+get('back').onclick=dismiss;
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>key(b.dataset.key));
+window.addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.altKey||e.metaKey)return;
+  if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown','Home','End','Enter','r','R','F1','Escape'].includes(e.key))return;
+  if(e.key==='Enter'&&e.target.matches('button:focus-visible')&&e.target.id!=='back')return;
+  e.preventDefault();if(!e.repeat||e.key.startsWith('Arrow'))key(e.key);
+});
+phone.addEventListener('change',()=>render());
+render('Tap a sample entry or tab, or use the arrow keys. Enter simulates booting.');
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 name: Native UEFI boot manager
 on:
   push:
-    branches: [main, native-boot-engine]
+    branches: [main, native-boot-engine, 'slothboot/green-dot-matrix']
     paths: ['native-boot/**', '.github/workflows/native-boot.yml']
   pull_request:
     branches: [main]
@@ -28,13 +28,22 @@ jobs:
           sudo apt-get install -y clang lld qemu-system-x86 ovmf
       - name: Build native EFI applications and verify PE headers
         run: bash native-boot/build.sh "$GITHUB_WORKSPACE/edk2/MdePkg/Include"
+      - name: Check the menu controls and eight display sizes
+        run: |
+          headers="$GITHUB_WORKSPACE/edk2/MdePkg/Include"
+          gcc -std=c11 -O2 -fshort-wchar -Wall -Wextra -Werror -I "$headers" -I "$headers/X64" \
+            native-boot/menu-test.c -o native-boot/out/menu-test
+          native-boot/out/menu-test
+      - name: Check the phone and desktop preview
+        run: node native-boot/preview-source/offline-test.js
       - name: Verify keyboard-selected EFI handoff in QEMU
         run: python3 native-boot/smoke.py
-      - name: Package original SlothBoot EFI binary
+      - name: Package the tested EFI build and offline preview
         run: |
           mkdir -p native-build/EFI/BOOT
           cp native-boot/out/BOOTX64.efi native-build/EFI/BOOT/BOOTX64.EFI
           cp native-boot/README.md native-build/
+          cp -r native-boot/preview native-build/
           (cd native-build && sha256sum EFI/BOOT/BOOTX64.EFI > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:

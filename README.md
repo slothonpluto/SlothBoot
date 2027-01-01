@@ -1,8 +1,15 @@
 # SlothBoot Studio — 1.0 preview 8
 Clean source-tree rebuild of the Windows-first Rust drive creator. This is an experimental release, not a complete or hardware-validated v1.0.
 
-## Native SlothBoot boot engine (development track)
-SlothBoot is moving toward an independent multiboot engine rather than using Ventoy as its final implementation. The original x64 UEFI loader is developed in [native-boot/](native-boot/README.md): it discovers firmware-visible EFI loaders, selects one with the keyboard, and hands off through standard UEFI services. Native ISO boot and safe Studio integration are next milestones. The existing Windows installer remains the preview 8 legacy Ventoy test build until the native engine is validated. Check the [Native UEFI boot manager workflow](https://github.com/slothonpluto/SlothBoot/actions/workflows/native-boot.yml) for its separate experimental artifact.
+## Native SlothBoot · Green dot matrix
+
+The [native x64 UEFI picker](native-boot/README.md) shows the EFI loaders your firmware can read. Use the arrow keys to select one and inspect its volume and path. Press Enter to start it.
+
+![SlothBoot boot menu with Ubuntu and Zorin highlighted in green](native-boot/preview/SlothBoot-Green.png)
+
+[Open the offline preview file](native-boot/preview/SlothBoot-Preview.html) and choose **Download raw file**. Open the saved HTML in a browser to try the tabs and six sample entries with touch or a keyboard. The demo cannot start an OS.
+
+The [native build workflow](https://github.com/slothonpluto/SlothBoot/actions/workflows/native-boot.yml) packages the unsigned EFI application and preview after testing. Try it first in an isolated UEFI virtual machine. The Studio installer below still uses the Preview 8 Ventoy menu.
 
 ## Download
 Use [GitHub Releases](https://github.com/slothonpluto/SlothBoot/releases) for successful precompiled builds. Portable and installer EXEs are packaged by CI. No API key, Rust compiler or separate development-tool installation is needed by end users. The repository is public. Unsigned builds require manual installation. SlothBoot checks for updates on every normal startup; unattended installation is available only for releases signed by the configured trusted publisher.

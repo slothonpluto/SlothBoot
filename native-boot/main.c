@@ -2,26 +2,39 @@
 #include <Uefi.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
+#include <Protocol/GraphicsOutput.h>
 #include <Protocol/SimpleFileSystem.h>
 
 #define MAX_ENTRIES 128
-#define PAGE_SIZE 7
+#define PAGE_SIZE 6
 #define PATH_LIMIT 65536
 typedef struct {
     CHAR16 *name;
     CHAR16 *path;
     BOOLEAN fallback;
+    int icon;
+    const char *title;
+    const char *hint;
 } CANDIDATE;
 static CANDIDATE candidates[] = {
-    {L"Windows Boot Manager", L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", FALSE},
-    {L"Ubuntu / Zorin", L"\\EFI\\ubuntu\\shimx64.efi", FALSE},
-    {L"Ubuntu / Zorin (GRUB)", L"\\EFI\\ubuntu\\grubx64.efi", FALSE},
-    {L"Fedora", L"\\EFI\\fedora\\shimx64.efi", FALSE},
-    {L"Debian", L"\\EFI\\debian\\shimx64.efi", FALSE},
-    {L"OpenSUSE", L"\\EFI\\opensuse\\shim.efi", FALSE},
-    {L"Linux systemd-boot", L"\\EFI\\systemd\\systemd-bootx64.efi", FALSE},
-    {L"SlothBoot custom OS loader", L"\\EFI\\SlothBoot\\OS.EFI", FALSE},
-    {L"Other UEFI removable loader", L"\\EFI\\BOOT\\BOOTX64.EFI", TRUE}
+    {L"Windows Boot Manager", L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", FALSE, 0, "Windows",
+        "Start Windows from this EFI volume."},
+    {L"Ubuntu / Zorin", L"\\EFI\\ubuntu\\shimx64.efi", FALSE, 4, "Ubuntu / Zorin",
+        "Start Ubuntu or Zorin with shim."},
+    {L"Ubuntu / Zorin (GRUB)", L"\\EFI\\ubuntu\\grubx64.efi", FALSE, 4, "GRUB",
+        "Open GRUB directly for Ubuntu or Zorin."},
+    {L"Fedora", L"\\EFI\\fedora\\shimx64.efi", FALSE, 5, "Fedora",
+        "Start Fedora using the shim loader."},
+    {L"Debian", L"\\EFI\\debian\\shimx64.efi", FALSE, 6, "Debian",
+        "Start Debian using the shim loader."},
+    {L"OpenSUSE", L"\\EFI\\opensuse\\shim.efi", FALSE, 1, "openSUSE",
+        "Start openSUSE using the shim loader."},
+    {L"Linux systemd-boot", L"\\EFI\\systemd\\systemd-bootx64.efi", FALSE, 1, "systemd-boot",
+        "Open the menu for systemd-boot."},
+    {L"SlothBoot Custom Loader", L"\\EFI\\SlothBoot\\OS.EFI", FALSE, 2, "Custom loader",
+        "Run OS.EFI on this volume."},
+    {L"Removable EFI Loader", L"\\EFI\\BOOT\\BOOTX64.EFI", TRUE, 3, "Removable",
+        "Start the EFI fallback loader."}
 };
 typedef struct {
     EFI_HANDLE fs;
@@ -38,6 +51,8 @@ static EFI_SYSTEM_TABLE *st;
 static EFI_BOOT_SERVICES *bs;
 static EFI_HANDLE self, own_fs;
 static BOOLEAN own_known;
+
+#include "matrix.h"
 
 static void say(CHAR16 *message) {
     st->ConOut->OutputString(st->ConOut, message);
@@ -157,17 +172,17 @@ static EFI_STATUS launch(ENTRY *entry) {
     // Firmware normally unloads a returning EFI application; do not unload it twice.
     return status;
 }
-static void render(UINTN selected, BOOLEAN returned, EFI_STATUS status) {
+static void render_text(UINTN selected, BOOLEAN returned, EFI_STATUS status) {
     UINTN i, first=(selected/PAGE_SIZE)*PAGE_SIZE;
     color(EFI_LIGHTGREEN,EFI_BLACK);
     st->ConOut->ClearScreen(st->ConOut);
-    say(L"\r\n   S L O T H B O O T\r\n   NATIVE UEFI BOOT MANAGER / 0.1\r\n");
+    say(L"\r\n   S L O T H B O O T\r\n   NATIVE UEFI BOOT MANAGER / 0.2\r\n");
     color(EFI_LIGHTGRAY,EFI_BLACK);
     say(L"   Select a loader to start. No automatic boot.\r\n\r\n");
     if (!count) say(L"   No supported EFI loader found. Check attached drives.\r\n");
     for (i=first; i<count && i<first+PAGE_SIZE; ++i) {
         ENTRY *e=&entries[i];
-        color(i==selected ? EFI_BLACK : EFI_LIGHTGRAY, i==selected ? EFI_GREEN : EFI_BLACK);
+        color(i==selected ? EFI_BLACK : EFI_LIGHTGREEN, i==selected ? EFI_GREEN : EFI_BLACK);
         say(i==selected ? L" > " : L"   ");
         say(e->candidate->name);
         say(L"  [volume "); number(e->volume); say(L"]");
@@ -184,39 +199,92 @@ static void render(UINTN selected, BOOLEAN returned, EFI_STATUS status) {
         say(L"   Loader returned: "); hex_status(status); say(L"\r\n");
     }
 }
+// The menu borrows the current GOP mode and releases its drawing buffer before
+// we wait for input or hand off to another loader. Recheck after every return.
+static BOOLEAN render_graphics(int tab, UINTN selected, BOOLEAN returned, EFI_STATUS status) {
+    static EFI_GUID gop_guid=EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *gop=NULL;
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *pixels=NULL;
+    UINTN w,h,bytes;
+    EFI_STATUS result;
+    if(!st->ConsoleOutHandle || EFI_ERROR(bs->HandleProtocol(st->ConsoleOutHandle,&gop_guid,(VOID **)&gop))) {
+        if(EFI_ERROR(bs->LocateProtocol(&gop_guid,NULL,(VOID **)&gop))) return FALSE;
+    }
+    if(!gop || !gop->Blt || !gop->Mode || !gop->Mode->Info) return FALSE;
+    w=gop->Mode->Info->HorizontalResolution;
+    h=gop->Mode->Info->VerticalResolution;
+    // Bounds also keep all renderer arithmetic in signed int range.
+    if(w<800 || h<600 || w>5120 || h>2880 || w*h>10000000) return FALSE;
+    bytes=w*h*sizeof(*pixels);
+    if(EFI_ERROR(bs->AllocatePool(EfiLoaderData,bytes,(VOID **)&pixels)) || !pixels) return FALSE;
+    paint((UINT32 *)(VOID *)pixels,(int)w,(int)h,tab,selected,returned,status);
+    result=gop->Blt(gop,pixels,EfiBltBufferToVideo,0,0,0,0,w,h,w*sizeof(*pixels));
+    bs->FreePool(pixels);
+    return !EFI_ERROR(result);
+}
+static EFI_STATUS finish(EFI_STATUS result) {
+    color(EFI_LIGHTGRAY,EFI_BLACK);
+    st->ConOut->EnableCursor(st->ConOut,TRUE);
+    st->ConOut->ClearScreen(st->ConOut);
+    return result;
+}
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table) {
     EFI_LOADED_IMAGE_PROTOCOL *loaded=NULL;
-    UINTN selected=0, index;
+    UINTN selected=0,index;
     EFI_STATUS status=EFI_SUCCESS;
     BOOLEAN returned=FALSE;
+    int tab=BOOT_TAB;
     EFI_INPUT_KEY key;
     self=image; st=table; bs=table->BootServices;
     if (!st->ConIn || !st->ConOut) return EFI_UNSUPPORTED;
     if (!EFI_ERROR(bs->HandleProtocol(self,&loaded_guid,(VOID **)&loaded)) && loaded!=NULL && loaded->DeviceHandle!=NULL) {
         own_fs=loaded->DeviceHandle; own_known=TRUE;
     }
-    // Disable the application watchdog while waiting for an explicit selection.
     bs->SetWatchdogTimer(0,0,0,NULL);
     st->ConOut->EnableCursor(st->ConOut,FALSE);
     discover();
     for (;;) {
-        render(selected,returned,status);
-        // Stay in input loop on irrelevant keystrokes to avoid repaint flicker.
+        BOOLEAN graphic=render_graphics(tab,selected,returned,status);
+        if(!graphic) {
+            tab=BOOT_TAB;
+            render_text(selected,returned,status);
+        }
+        // Ignore unrelated input without triggering redraws.
         for (;;) {
             EFI_STATUS input_status=bs->WaitForEvent(1,&st->ConIn->WaitForKey,&index);
-            if (EFI_ERROR(input_status)) return input_status;
+            if (EFI_ERROR(input_status)) return finish(input_status);
             if (EFI_ERROR(st->ConIn->ReadKeyStroke(st->ConIn,&key))) continue;
-            if (key.ScanCode==SCAN_ESC) {
-                color(EFI_LIGHTGRAY,EFI_BLACK);
-                st->ConOut->EnableCursor(st->ConOut,TRUE);
-                st->ConOut->ClearScreen(st->ConOut);
-                return EFI_SUCCESS;
+            if (key.ScanCode==SCAN_ESC) return finish(EFI_SUCCESS);
+            if (key.UnicodeChar==L'r' || key.UnicodeChar==L'R') {
+                discover(); selected=0; returned=FALSE; tab=BOOT_TAB; break;
             }
-            if (key.UnicodeChar==L'r' || key.UnicodeChar==L'R') { discover(); selected=0; returned=FALSE; break; }
+            if (graphic && (key.ScanCode==SCAN_LEFT || key.ScanCode==SCAN_RIGHT)) {
+                tab=(tab+(key.ScanCode==SCAN_LEFT?TAB_COUNT-1:1))%TAB_COUNT; break;
+            }
+            if (graphic && key.ScanCode==SCAN_F1) {
+                tab=tab==HELP_TAB?BOOT_TAB:HELP_TAB; break;
+            }
+            if (tab!=BOOT_TAB) {
+                if (key.UnicodeChar!=CHAR_CARRIAGE_RETURN) continue;
+                if (tab==EXIT_TAB) return finish(EFI_SUCCESS);
+                tab=BOOT_TAB; break;
+            }
             if (!count) continue;
-            if (key.ScanCode==SCAN_UP) { selected=selected ? selected-1 : count-1; returned=FALSE; break; }
-            if (key.ScanCode==SCAN_DOWN) { selected=(selected+1)%count; returned=FALSE; break; }
-            if (key.UnicodeChar==L'\r') { status=launch(&entries[selected]); returned=TRUE; break; }
+            if (key.ScanCode==SCAN_UP) selected=selected?selected-1:count-1;
+            else if (key.ScanCode==SCAN_DOWN) selected=(selected+1)%count;
+            else if (key.ScanCode==SCAN_PAGE_UP) selected=selected>=PAGE_SIZE?selected-PAGE_SIZE:0;
+            else if (key.ScanCode==SCAN_PAGE_DOWN) {
+                selected+=PAGE_SIZE;
+                if (selected>=count) selected=count-1;
+            } else if (key.ScanCode==SCAN_HOME) selected=0;
+            else if (key.ScanCode==SCAN_END) selected=count-1;
+            else if (key.UnicodeChar==CHAR_CARRIAGE_RETURN) {
+                status=launch(&entries[selected]);
+                returned=TRUE;
+                st->ConOut->EnableCursor(st->ConOut,FALSE);
+                break;
+            } else continue;
+            returned=FALSE; break;
         }
     }
 }
